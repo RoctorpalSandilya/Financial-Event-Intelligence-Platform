@@ -59,9 +59,7 @@ def insert_embeddings_batch(cursor, batch_results: list[dict]):
             print(f"    DB insert failed for news_id {news_id}: {e}")
             failed += 1
 
-    return success, failed
-
-
+    return success, failed 
 
 if __name__ == "__main__":
     BATCH_SIZE  = 10   

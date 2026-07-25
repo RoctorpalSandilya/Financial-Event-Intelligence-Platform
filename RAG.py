@@ -92,9 +92,9 @@ def get_RAG_results(query_text: str, top_k: int = 20) -> dict:
             if col not in df.columns:
                 continue
             series = pd.to_numeric(df[col], errors="coerce")
-            result[f"{prefix}avg_{col}"]    = round(series.mean(),   6)
-            result[f"{prefix}median_{col}"] = round(series.median(), 6)
-            result[f"{prefix}std_{col}"]    = round(series.std(),    6)
+            result[f"{prefix}avg_{col}"]    = float(series.mean())   if not pd.isna(series.mean())   else None
+            result[f"{prefix}median_{col}"] = float(series.median()) if not pd.isna(series.median()) else None
+            result[f"{prefix}std_{col}"]    = float(series.std())    if not pd.isna(series.std())    else None
         return result
 
     def aggregate_events(cols, prefix):
@@ -103,18 +103,18 @@ def get_RAG_results(query_text: str, top_k: int = 20) -> dict:
             if col not in df.columns:
                 continue
             series = pd.to_numeric(df[col], errors="coerce").fillna(0)
-            result[f"{prefix}{col}_rate"] = round(series.mean(), 4)
+            result[f"{prefix}{col}_rate"] = float(series.mean())
         return result
 
     return {
-        "top_similarity"      : round(df["similarity"].max(),  4),
-        "avg_similarity_top_k": round(df["similarity"].mean(), 4),
-        "similar_events_count": len(df),
+        "top_similarity"      : float(df["similarity"].max()),
+        "avg_similarity_top_k": float(df["similarity"].mean()),
+        "similar_events_count": int(len(df)),      # ← int not np.int64
         **aggregate(finbert_cols,      prefix="hist_finbert_"),
         **aggregate_events(event_cols, prefix="hist_event_"),
         **aggregate(pre_market_cols,   prefix="hist_pre_"),
         **aggregate(post_market_cols,  prefix="hist_post_"),
-    }
+}
 
 
 # ══════════════════════════════════════════════════════════════
