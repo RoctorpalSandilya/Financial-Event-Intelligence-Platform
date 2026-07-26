@@ -442,7 +442,6 @@ def precompute_rag_features():
     print("RAG features precomputed and stored.")
 
 if __name__ == "__main__":
-    precompute_rag_features()
     models, feature_names = train_all_models()
     save_models(models, feature_names)
     print("\nDone — all models trained and saved.")

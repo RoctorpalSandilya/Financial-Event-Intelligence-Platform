@@ -29,12 +29,12 @@ def get_RAG_results(query_text: str, top_k: int = 20) -> dict:
                 e.lawsuit, e.investigation, e.management_change,
                 e.dividend_increase, e.dividend_cut,
                 m.return_1d_before, m.return_5d_before, m.return_20d_before,
-                m.volatility_5d, m.volatility_20d, m.volatility_60d, m.ATR,
-                m.volume_today, m.avg_volume_20d, m.relative_volume,
-                m.SMA10, m.SMA20, m.SMA50, m.EMA20,
-                m.RSI, m.MACD, m.MACD_signal, m.MACD_hist,
-                m.SP500_return, m.NASDAQ_return, m.VIX_level,
-                m.market_cap, m.PE_ratio, m.debt_to_equity,
+                m.volatility_5d, m.volatility_20d, m.volatility_60d,
+                m.atr, m.volume_today, m.avg_volume_20d, m.relative_volume,
+                m.sma10, m.sma20, m.sma50, m.ema20,
+                m.rsi, m.macd, m.macd_signal, m.macd_hist,
+                m.sp500_return, m.nasdaq_return, m.vix_level,
+                m.market_cap, m.pe_ratio, m.debt_to_equity,
                 m.current_ratio, m.revenue_growth,
                 m2.return_1d, m2.return_5d, m2.return_20d,
                 m2.abnormal_return_1d, m2.abnormal_return_5d, m2.abnormal_return_20d,
@@ -62,22 +62,25 @@ def get_RAG_results(query_text: str, top_k: int = 20) -> dict:
     df = pd.DataFrame(all_rows)
 
     finbert_cols = ["pos_prob", "neg_prob", "neu_prob", "sentiment_score"]
-    event_cols   = [
+
+    event_cols = [
         "earnings_beat", "earnings_miss", "guidance_raise", "guidance_cut",
         "acquisition", "merger", "buyback", "product_launch", "partnership",
         "lawsuit", "investigation", "management_change",
         "dividend_increase", "dividend_cut"
     ]
+
     pre_market_cols = [
         "return_1d_before", "return_5d_before", "return_20d_before",
-        "volatility_5d", "volatility_20d", "volatility_60d", "ATR",
-        "volume_today", "avg_volume_20d", "relative_volume",
-        "SMA10", "SMA20", "SMA50", "EMA20",
-        "RSI", "MACD", "MACD_signal", "MACD_hist",
-        "SP500_return", "NASDAQ_return", "VIX_level",
-        "market_cap", "PE_ratio", "debt_to_equity",
+        "volatility_5d", "volatility_20d", "volatility_60d",
+        "atr", "volume_today", "avg_volume_20d", "relative_volume",
+        "sma10", "sma20", "sma50", "ema20",
+        "rsi", "macd", "macd_signal", "macd_hist",
+        "sp500_return", "nasdaq_return", "vix_level",
+        "market_cap", "pe_ratio", "debt_to_equity",
         "current_ratio", "revenue_growth"
     ]
+
     post_market_cols = [
         "return_1d", "return_5d", "return_20d",
         "abnormal_return_1d", "abnormal_return_5d", "abnormal_return_20d",
@@ -89,8 +92,6 @@ def get_RAG_results(query_text: str, top_k: int = 20) -> dict:
     def aggregate(cols, prefix):
         result = {}
         for col in cols:
-            if col not in df.columns:
-                continue
             series = pd.to_numeric(df[col], errors="coerce")
             result[f"{prefix}avg_{col}"]    = float(series.mean())   if not pd.isna(series.mean())   else None
             result[f"{prefix}median_{col}"] = float(series.median()) if not pd.isna(series.median()) else None
@@ -109,12 +110,12 @@ def get_RAG_results(query_text: str, top_k: int = 20) -> dict:
     return {
         "top_similarity"      : float(df["similarity"].max()),
         "avg_similarity_top_k": float(df["similarity"].mean()),
-        "similar_events_count": int(len(df)),      # ← int not np.int64
+        "similar_events_count": int(len(df)),
         **aggregate(finbert_cols,      prefix="hist_finbert_"),
         **aggregate_events(event_cols, prefix="hist_event_"),
         **aggregate(pre_market_cols,   prefix="hist_pre_"),
         **aggregate(post_market_cols,  prefix="hist_post_"),
-}
+    }
 
 
 # ══════════════════════════════════════════════════════════════
@@ -147,7 +148,7 @@ def create_rag_features_table(cursor):
     col_defs_sql = ",\n            ".join(col_defs)
 
     cursor.execute(f"""
-        CREATE TABLE IF NOT EXISTS rag_features (
+        CREATE TABLE IF NOT EXISTS rag_features2 (
             id      BIGSERIAL PRIMARY KEY,
             news_id BIGINT NOT NULL REFERENCES news(id) ON DELETE CASCADE,
             {col_defs_sql}
@@ -156,11 +157,11 @@ def create_rag_features_table(cursor):
 
     # Unique index to prevent duplicates and speed up lookups
     cursor.execute("""
-        CREATE UNIQUE INDEX IF NOT EXISTS rag_features_news_id_idx
-        ON rag_features (news_id);
+        CREATE UNIQUE INDEX IF NOT EXISTS rag_features2_news_id_idx
+        ON rag_features2 (news_id);
     """)
 
-    print(f"rag_features table ready with {len(col_defs)} feature columns")
+    print(f"rag_features2 table ready with {len(col_defs)} feature columns")
     return list(sample.keys())   # return column names for use in insert
 
 
@@ -231,7 +232,7 @@ def insert_rag_features_batch(cursor, batch_results: list[dict], feature_cols: l
             values    = [rag_features.get(col) for col in feature_cols]
 
             cursor.execute(f"""
-                INSERT INTO rag_features (news_id, {cols})
+                INSERT INTO rag_features2 (news_id, {cols})
                 VALUES (%s, {vals})
                 ON CONFLICT (news_id) DO NOTHING
             """, (news_id, *values))
@@ -257,7 +258,7 @@ if __name__ == "__main__":
     conn, cursor = db_models.get_db_connection()
 
     # Create table and get column names
-    print("Setting up rag_features table...")
+    print("Setting up rag_features2 table...")
     feature_cols = create_rag_features_table(cursor)
     conn.commit()
 
@@ -269,7 +270,7 @@ if __name__ == "__main__":
         JOIN event      e  ON e.news_id  = n.id
         JOIN market     m  ON m.news_id  = n.id
         JOIN market2    m2 ON m2.news_id = n.id
-        WHERE n.id NOT IN (SELECT news_id FROM rag_features)
+        WHERE n.id NOT IN (SELECT news_id FROM rag_features2)
         AND n.summary IS NOT NULL
         ORDER BY n.id ASC
     """)
