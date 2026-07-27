@@ -79,7 +79,7 @@ def create_market_table(cursor):
 
 def create_market_table2(cursor):
     cursor.execute("""
-                   CREATE TABLE IF NOT EXISTS market2 (
+                   CREATE TABLE IF NOT EXISTS market_post (
                        id BIGSERIAL PRIMARY KEY,
                        news_id BIGINT NOT NULL,
                        ticker VARCHAR(255) NOT NULL,
@@ -174,7 +174,7 @@ def insert_market(cursor, news_id, ticker, date, features: dict):
     
 def insert_market2(cursor, news_id, ticker, date, features: dict):
     cursor.execute("""
-                   INSERT INTO market2 (news_id, ticker, date, return_1d, return_5d, return_20d,
+                   INSERT INTO market_post (news_id, ticker, date, return_1d, return_5d, return_20d,
                                         abnormal_return_1d, abnormal_return_5d, abnormal_return_20d,
                                         outperform_market_1d, outperform_market_5d, outperform_market_20d, abnormal_return_gt_2pct_1d, abnormal_return_gt_2pct_5d, abnormal_return_gt_2pct_20d)
                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)

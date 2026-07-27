@@ -23,12 +23,12 @@ EVENT_COLS = [
 
 MARKET_COLS = [
     "return_1d_before", "return_5d_before", "return_20d_before",
-    "volatility_5d", "volatility_20d", "volatility_60d", "ATR",
+    "volatility_5d", "volatility_20d", "volatility_60d", "atr",     
     "volume_today", "avg_volume_20d", "relative_volume",
-    "SMA10", "SMA20", "SMA50", "EMA20",
-    "RSI", "MACD", "MACD_signal", "MACD_hist",
-    "SP500_return", "NASDAQ_return", "VIX_level",
-    "market_cap", "PE_ratio", "debt_to_equity",
+    "sma10", "sma20", "sma50", "ema20",                             
+    "rsi", "macd", "macd_signal", "macd_hist",                      
+    "sp500_return", "nasdaq_return", "vix_level",                    
+    "market_cap", "pe_ratio", "debt_to_equity",                     
     "current_ratio", "revenue_growth"
 ]
 
@@ -59,12 +59,12 @@ RAG_EVENT_COLS = [f"hist_event_{col}_rate" for col in RAG_EVENT_BASE]
 # RAG Pre-market aggregated features
 RAG_PRE_BASE = [
     "return_1d_before", "return_5d_before", "return_20d_before",
-    "volatility_5d", "volatility_20d", "volatility_60d", "ATR",
+    "volatility_5d", "volatility_20d", "volatility_60d", "atr",
     "volume_today", "avg_volume_20d", "relative_volume",
-    "SMA10", "SMA20", "SMA50", "EMA20",
-    "RSI", "MACD", "MACD_signal", "MACD_hist",
-    "SP500_return", "NASDAQ_return", "VIX_level",
-    "market_cap", "PE_ratio", "debt_to_equity",
+    "sma10", "sma20", "sma50", "ema20",
+    "rsi", "macd", "macd_signal", "macd_hist",
+    "sp500_return", "nasdaq_return", "vix_level",
+    "market_cap", "pe_ratio", "debt_to_equity",
     "current_ratio", "revenue_growth"
 ]
 RAG_PRE_COLS = [
@@ -95,7 +95,7 @@ CLASSIFICATION_TARGETS = [
 ]
 
 REGRESSION_TARGETS = [
-    "return_1d_after", "return_5d_after", "return_20d_after",
+    "return_1d", "return_5d", "return_20d",
     "abnormal_return_1d", "abnormal_return_5d", "abnormal_return_20d"
 ]
 
@@ -122,20 +122,18 @@ def load_training_data() -> pd.DataFrame:
         e.lawsuit, e.investigation, e.management_change,
         e.dividend_increase, e.dividend_cut,
 
-        -- Current Market pre-news
+        -- Current Market pre-news (all lowercase to match actual DB columns)
         m.return_1d_before, m.return_5d_before, m.return_20d_before,
-        m.volatility_5d, m.volatility_20d, m.volatility_60d, m.ATR,
-        m.volume_today, m.avg_volume_20d, m.relative_volume,
-        m.SMA10, m.SMA20, m.SMA50, m.EMA20,
-        m.RSI, m.MACD, m.MACD_signal, m.MACD_hist,
-        m.SP500_return, m.NASDAQ_return, m.VIX_level,
-        m.market_cap, m.PE_ratio, m.debt_to_equity,
+        m.volatility_5d, m.volatility_20d, m.volatility_60d,
+        m.atr, m.volume_today, m.avg_volume_20d, m.relative_volume,
+        m.sma10, m.sma20, m.sma50, m.ema20,
+        m.rsi, m.macd, m.macd_signal, m.macd_hist,
+        m.sp500_return, m.nasdaq_return, m.vix_level,
+        m.market_cap, m.pe_ratio, m.debt_to_equity,
         m.current_ratio, m.revenue_growth,
 
-        -- RAG features (precomputed)
-        rf.top_similarity,
-        rf.avg_similarity_top_k,
-        rf.similar_events_count,
+        -- RAG features
+        rf.top_similarity, rf.avg_similarity_top_k, rf.similar_events_count,
         rf.hist_finbert_avg_pos_prob, rf.hist_finbert_median_pos_prob, rf.hist_finbert_std_pos_prob,
         rf.hist_finbert_avg_neg_prob, rf.hist_finbert_median_neg_prob, rf.hist_finbert_std_neg_prob,
         rf.hist_finbert_avg_neu_prob, rf.hist_finbert_median_neu_prob, rf.hist_finbert_std_neu_prob,
@@ -151,11 +149,11 @@ def load_training_data() -> pd.DataFrame:
         rf.hist_pre_avg_return_5d_before, rf.hist_pre_median_return_5d_before,
         rf.hist_pre_avg_volatility_5d, rf.hist_pre_median_volatility_5d,
         rf.hist_pre_avg_volatility_20d, rf.hist_pre_median_volatility_20d,
-        rf.hist_pre_avg_RSI, rf.hist_pre_median_RSI,
-        rf.hist_pre_avg_MACD, rf.hist_pre_median_MACD,
-        rf.hist_pre_avg_VIX_level, rf.hist_pre_median_VIX_level,
-        rf.hist_pre_avg_SP500_return, rf.hist_pre_median_SP500_return,
-        rf.hist_pre_avg_market_cap, rf.hist_pre_avg_PE_ratio,
+        rf.hist_pre_avg_rsi, rf.hist_pre_median_rsi,
+        rf.hist_pre_avg_macd, rf.hist_pre_median_macd,
+        rf.hist_pre_avg_vix_level, rf.hist_pre_median_vix_level,
+        rf.hist_pre_avg_sp500_return, rf.hist_pre_median_sp500_return,
+        rf.hist_pre_avg_market_cap, rf.hist_pre_avg_pe_ratio,
         rf.hist_post_avg_return_1d, rf.hist_post_median_return_1d, rf.hist_post_std_return_1d,
         rf.hist_post_avg_return_5d, rf.hist_post_median_return_5d, rf.hist_post_std_return_5d,
         rf.hist_post_avg_return_20d, rf.hist_post_median_return_20d,
@@ -167,20 +165,32 @@ def load_training_data() -> pd.DataFrame:
         rf.hist_post_avg_abnormal_return_gt_2pct_1d,
 
         -- Targets
-        m2.return_1d_after, m2.return_5d_after, m2.return_20d_after,
+        m2.return_1d, m2.return_5d, m2.return_20d,
         m2.abnormal_return_1d, m2.abnormal_return_5d, m2.abnormal_return_20d,
         m2.outperform_market_1d, m2.outperform_market_5d,
         m2.abnormal_return_gt_2pct_1d AS abnormal_return_gt_2pct
 
     FROM news n
-    JOIN sentiment    s   ON s.news_id  = n.id
-    JOIN event        e   ON e.news_id  = n.id
-    JOIN market       m   ON m.news_id  = n.id
-    JOIN market2      m2  ON m2.news_id = n.id
-    JOIN rag_features rf  ON rf.news_id = n.id
-    WHERE m2.return_1d_after IS NOT NULL
+    JOIN sentiment     s   ON s.news_id  = n.id
+    JOIN event         e   ON e.news_id  = n.id
+    JOIN market        m   ON m.news_id  = n.id
+    JOIN market_post       m2  ON m2.news_id = n.id
+    JOIN rag_features2 rf  ON rf.news_id = n.id
+    WHERE m2.return_1d IS NOT NULL
     ORDER BY n.published_date ASC
 """)
+
+    # cursor.execute("SELECT COUNT(*) FROM news n JOIN sentiment s ON s.news_id = n.id")
+    # print("news+sentiment:", cursor.fetchone()[0])
+
+    # cursor.execute("SELECT COUNT(*) FROM news n JOIN market m ON m.news_id = n.id")
+    # print("news+market:", cursor.fetchone()[0])
+
+    # cursor.execute("SELECT COUNT(*) FROM news n JOIN rag_features2 rf ON rf.news_id = n.id")
+    # print("news+rag_features2:", cursor.fetchone()[0])
+
+    # cursor.execute("SELECT COUNT(*) FROM news n JOIN market2 m2 ON m2.news_id = n.id WHERE m2.return_1d IS NOT NULL")
+    # print("news+market2 (with return):", cursor.fetchone()[0])
 
     rows    = cursor.fetchall()
     columns = [desc[0] for desc in cursor.description]
@@ -204,14 +214,18 @@ def build_feature_matrix(df: pd.DataFrame):
 
     X = df[available].copy()
 
-    # Booleans → int
+    for col in X.columns:
+        X[col] = pd.to_numeric(X[col], errors="coerce")
+
     bool_cols = X.select_dtypes(include="bool").columns
     X[bool_cols] = X[bool_cols].astype(int)
 
-    # Fill NaN with column median
     X = X.fillna(X.median(numeric_only=True))
 
+    X = X.astype(np.float32)
+
     print(f"Feature matrix: {X.shape[0]} rows × {X.shape[1]} features")
+    print(f"Dtypes: {X.dtypes.value_counts().to_dict()}")   # confirm all float32
     return X, available
 
 def train_classifier(X_train, y_train, X_val, y_val, target_name):

@@ -25,52 +25,60 @@ def get_market_return(market_ticker, start, end, n_days=1):
         return (mdf["Close"].iloc[-1] - mdf["Close"].iloc[-(n_days+1)]) / mdf["Close"].iloc[-(n_days+1)]
 
 def get_post_market_return(ticker, news_date):
+    """
+    news_date should be the actual news published date (YYYY-MM-DD)
+    We calculate returns starting from the next trading day.
+    """
     target_date = datetime.strptime(news_date, "%Y-%m-%d")
 
-    # Fetch FROM news date + 30 days forward
+    # Fetch data from news date to +35 days (to safely cover 20 trading days)
     start = news_date
-    end   = (target_date + timedelta(days=30)).strftime("%Y-%m-%d")
+    end   = (target_date + timedelta(days=35)).strftime("%Y-%m-%d")
 
     stock = yf.Ticker(ticker)
-    df    = stock.history(start=start, end=end, interval="1d")
+    df = stock.history(start=start, end=end, interval="1d")
 
     if df.empty or len(df) < 2:
         print(f"No post-news data for {ticker} after {news_date}")
         return {}
 
-    close    = df["Close"]
+    # Use the first available close as day 0 (usually the news day or next trading day)
+    close = df["Close"]
     features = {"ticker": ticker, "date": news_date}
 
     def forward_return(n_days):
-        """Return % change from first row to n_days later."""
-        if len(close) < n_days + 1:
+        if len(close) <= n_days:
             return None
         return (close.iloc[n_days] - close.iloc[0]) / close.iloc[0]
 
-    # Raw forward returns
-    features["return_1d_after"]  = safe(forward_return(1))
-    features["return_5d_after"]  = safe(forward_return(5))
-    features["return_20d_after"] = safe(forward_return(20))
+    # Raw returns
+    features["return_1d"]  = safe(forward_return(1))
+    features["return_5d"]  = safe(forward_return(5))
+    features["return_20d"] = safe(forward_return(20))
 
-    # Market returns over same forward windows
     def market_forward_return(market_ticker, n_days):
         mdf = yf.Ticker(market_ticker).history(start=start, end=end)
-        if len(mdf) < n_days + 1:
+        if len(mdf) <= n_days:
             return None
         return (mdf["Close"].iloc[n_days] - mdf["Close"].iloc[0]) / mdf["Close"].iloc[0]
 
-    # Abnormal returns (stock return minus market return)
-    features["abnormal_return_1d"]  = safe(features["return_1d_after"]  - market_forward_return("^IXIC", 1)  if features["return_1d_after"]  else None)
-    features["abnormal_return_5d"]  = safe(features["return_5d_after"]  - market_forward_return("^IXIC", 5)  if features["return_5d_after"]  else None)
-    features["abnormal_return_20d"] = safe(features["return_20d_after"] - market_forward_return("^IXIC", 20) if features["return_20d_after"] else None)
+    # Abnormal returns
+    mkt_1d  = market_forward_return("^IXIC", 1)
+    mkt_5d  = market_forward_return("^IXIC", 5)
+    mkt_20d = market_forward_return("^IXIC", 20)
 
-    # Classification labels
-    features["outperform_1d"]  = int(features["abnormal_return_1d"]  > 0) if features["abnormal_return_1d"]  is not None else None
-    features["outperform_5d"]  = int(features["abnormal_return_5d"]  > 0) if features["abnormal_return_5d"]  is not None else None
-    features["outperform_20d"] = int(features["abnormal_return_20d"] > 0) if features["abnormal_return_20d"] is not None else None
-    features["abnormal_gt_2pct_1d"]  = int(features["abnormal_return_1d"]  > 0.02) if features["abnormal_return_1d"]  is not None else None
-    features["abnormal_gt_2pct_5d"]  = int(features["abnormal_return_5d"]  > 0.02) if features["abnormal_return_5d"]  is not None else None
-    features["abnormal_gt_2pct_20d"] = int(features["abnormal_return_20d"] > 0.02) if features["abnormal_return_20d"] is not None else None
+    features["abnormal_return_1d"]  = safe(features["return_1d"]  - mkt_1d)  if features["return_1d"]  is not None and mkt_1d  is not None else None
+    features["abnormal_return_5d"]  = safe(features["return_5d"]  - mkt_5d)  if features["return_5d"]  is not None and mkt_5d  is not None else None
+    features["abnormal_return_20d"] = safe(features["return_20d"] - mkt_20d) if features["return_20d"] is not None and mkt_20d is not None else None
+
+    # Labels
+    features["outperform_market_1d"]  = (features["abnormal_return_1d"]  > 0) if features["abnormal_return_1d"]  is not None else None
+    features["outperform_market_5d"]  = (features["abnormal_return_5d"]  > 0) if features["abnormal_return_5d"]  is not None else None
+    features["outperform_market_20d"] = (features["abnormal_return_20d"] > 0) if features["abnormal_return_20d"] is not None else None
+
+    features["abnormal_return_gt_2pct_1d"]  = (features["abnormal_return_1d"]  > 0.02) if features["abnormal_return_1d"]  is not None else None
+    features["abnormal_return_gt_2pct_5d"]  = (features["abnormal_return_5d"]  > 0.02) if features["abnormal_return_5d"]  is not None else None
+    features["abnormal_return_gt_2pct_20d"] = (features["abnormal_return_20d"] > 0.02) if features["abnormal_return_20d"] is not None else None
 
     return features
 
@@ -163,11 +171,11 @@ def get_all_features(ticker: str, date: str) -> dict:
 
 if __name__ == "__main__":
     conn, cursor = db_models.get_db_connection()
-    db_models.create_market_table(cursor)
+    # db_models.create_market_table(cursor)
     db_models.create_market_table2(cursor)
     cursor.execute("SELECT COUNT(*) FROM news")
     total_rows = cursor.fetchone()[0]
-    for row in range(1, total_rows+1):
+    for row in range(738, total_rows+1):
         cursor.execute("SELECT Company_id, Published_date FROM news WHERE id= %s", (row,))
         result = cursor.fetchone()
         if result is None:
@@ -177,9 +185,9 @@ if __name__ == "__main__":
         date_before = (published_date - timedelta(days=1)).strftime("%Y-%m-%d")  # pre-news features
         date_after  = (published_date + timedelta(days=1)).strftime("%Y-%m-%d")  # post-news returns
 
-        features_before = get_all_features(ticker, date_before)
+        # features_before = get_all_features(ticker, date_before)
         features_after  = get_post_market_return(ticker, date_after)
-        db_models.insert_market(cursor, row, ticker, date_before, features_before)
+        # db_models.insert_market(cursor, row, ticker, date_before, features_before)
         db_models.insert_market2(cursor, row, ticker, date_after, features_after)
         if row % 100 == 0:
             conn.commit()
