@@ -171,7 +171,7 @@ def get_all_features(ticker: str, date: str) -> dict:
 
 if __name__ == "__main__":
     conn, cursor = db_models.get_db_connection()
-    # db_models.create_market_table(cursor)
+    db_models.create_market_table(cursor)
     db_models.create_market_table2(cursor)
     cursor.execute("SELECT COUNT(*) FROM news")
     total_rows = cursor.fetchone()[0]
@@ -185,9 +185,9 @@ if __name__ == "__main__":
         date_before = (published_date - timedelta(days=1)).strftime("%Y-%m-%d")  # pre-news features
         date_after  = (published_date + timedelta(days=1)).strftime("%Y-%m-%d")  # post-news returns
 
-        # features_before = get_all_features(ticker, date_before)
+        features_before = get_all_features(ticker, date_before)
         features_after  = get_post_market_return(ticker, date_after)
-        # db_models.insert_market(cursor, row, ticker, date_before, features_before)
+        db_models.insert_market(cursor, row, ticker, date_before, features_before)
         db_models.insert_market2(cursor, row, ticker, date_after, features_after)
         if row % 100 == 0:
             conn.commit()
