@@ -4,7 +4,7 @@ from typing import Annotated
 from pydantic import BaseModel, EmailStr, Field
 import os
 from dotenv import load_dotenv
-from fastapi.security import OAuth2PasswordBearer
+from fastapi.security import OAuth2PasswordBearer, OAuth2PasswordRequestForm
 from passlib.context import CryptContext
 from db_models import get_db_connection, create_user_table, insert_user, create_blacklist_table, insert_blacklist_token
 from datetime import datetime, timedelta
@@ -42,6 +42,7 @@ def is_token_blacklisted(token: str) -> bool:
         conn.close()
 
 def hash_password(password: str) -> str:
+    password= password[:72]
     return bcrypt_context.hash(password)
 
 
@@ -80,16 +81,17 @@ class Token(BaseModel):
 
 
 @router.post("/login", response_model=Token)
-def login(user: LoginRequest):
+def login(form_data: OAuth2PasswordRequestForm = Depends()):
     conn, cursor = get_db_connection()
     create_user_table(cursor)
     try:
-        cursor.execute("SELECT password_hash FROM users WHERE username = %s", (user.username,))
+        cursor.execute("SELECT password_hash FROM users WHERE username = %s", (form_data.username,))
         result = cursor.fetchone()
-        if not result or not bcrypt_context.verify(user.password, result[0]):
+        
+        if not result or not bcrypt_context.verify(form_data.password, result[0]):
             raise HTTPException(status_code=401, detail="Invalid username or password")
         
-        access_token = create_access_token(user.username)
+        access_token = create_access_token(form_data.username)
         return {"access_token": access_token, "token_type": "bearer"}
     finally:
         cursor.close()

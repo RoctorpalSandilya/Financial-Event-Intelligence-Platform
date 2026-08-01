@@ -13,7 +13,7 @@ def get_current_news(ticker):
         raise ValueError("Finnhub API key not found in environment variables.")
     client = finnhub.Client(api_key=api_key)
     try:
-        news = client.company_news(ticker, date.today(), date.today() - timedelta(days=7))
+        news = client.company_news(ticker, date.today() - timedelta(days=7), date.today())
     except Exception as e:
         print(f"Error fetching current news for {ticker}: {e}")
         return "API error"
@@ -108,4 +108,25 @@ def fetch_and_ingest(tickers, from_date, to_date):
 
             current_date += timedelta(days=1)
             time.sleep(1)
+
+if __name__ == "__main__":
+    tickers = [
+    # Mega-cap platforms
+    "AAPL", "MSFT", "GOOGL", "META", "AMZN",
+    # Semiconductors
+    "NVDA", "AMD", "INTC", "QCOM", "AVGO", "AMAT", "MU", "ARM",
+    # Cloud & enterprise software
+    "CRM", "ORCL", "NOW", "SNOW", "WDAY", "ADBE",
+    # Cybersecurity
+    "CRWD", "PANW", "FTNT", "ZS",
+    # AI & data
+    "PLTR", "AI", "SOUN", "PATH",
+    # Hardware & networking
+    "CSCO", "IBM", "HPQ", "DELL"
+]
+    for ticker in tickers:
+        print(f"\nFetching news for {ticker}...")
+        news = get_current_news(ticker)
+        ingest(news)
+        time.sleep(1)
 

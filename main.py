@@ -10,6 +10,8 @@ app= FastAPI()
 app.include_router(auth.router)  
 user_dependency= Annotated[str, Depends(get_current_user)]
 
+import numpy as np
+
 @app.get("/features/{ticker}")
 def get_features(ticker: str, user: user_dependency):
     if user is None:
@@ -32,7 +34,7 @@ def predict(token: str, user: user_dependency):
     news= get_current_news(token)
     if not news:
         raise HTTPException(status_code=404, detail=f"No current news found for {token}.")
-    return predict_new_article(token, news[0]["headline"], news[0]["summary"])
+    return (predict_new_article(token, news[0]["headline"], news[0]["summary"]))
 
 @app.get("/forecast/{ticker}")
 def forecast(ticker: str, user: user_dependency):
@@ -41,7 +43,7 @@ def forecast(ticker: str, user: user_dependency):
     results = predict_all_horizons(ticker)
     if not results:
         raise HTTPException(status_code=404, detail=f"No forecast results found for {ticker}.")
-    return results
+    return (results)
 
 @app.get("/candlesticks/{ticker}/{horizon}")
 def get_candlesticks(ticker: str, horizon: str, user: user_dependency):

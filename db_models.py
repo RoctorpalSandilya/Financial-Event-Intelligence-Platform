@@ -198,11 +198,11 @@ def insert_embedding(cursor, news_id, embedding):
                    VALUES (%s, %s)
                    """, (news_id, embedding))
     
-def insert_user(cursor, username, password_hash):
+def insert_user(cursor, username, password_hash, email):
     cursor.execute("""
-                   INSERT INTO users (username, password_hash)
-                   VALUES (%s, %s)
-                   """, (username, password_hash))
+                   INSERT INTO users (username, password_hash, email)
+                   VALUES (%s, %s, %s)
+                   """, (username, password_hash, email))
     
 def insert_blacklist_token(cursor, token, expires_at):
     cursor.execute("""
