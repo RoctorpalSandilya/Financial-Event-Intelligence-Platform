@@ -91,7 +91,7 @@ def prepare_features_for_new_article(ticker: str, headline: str, summary: str) -
     return features
 
 
-def predict(ticker: str, headline: str, summary: str):
+def predict_new(ticker: str, headline: str, summary: str):
     """
     Full prediction pipeline for a new article.
     Prints a clean readable output.
@@ -158,7 +158,7 @@ def predict(ticker: str, headline: str, summary: str):
 if __name__ == "__main__":
 
     # Example 1 — product launch
-    predict(
+    predict_new(
         ticker   = "AAPL",
         headline = "Apple unveils iPhone 17 with major AI upgrades and new design",
         summary  = "Apple launched its latest iPhone lineup featuring deep AI integration "
@@ -168,7 +168,7 @@ if __name__ == "__main__":
     )
 
     # Example 2 — negative news
-    predict(
+    predict_new(
         ticker   = "INTC",
         headline = "Intel misses Q2 earnings estimates, cuts full-year guidance",
         summary  = "Intel reported Q2 earnings of $0.02 per share, far below analyst "
@@ -178,7 +178,7 @@ if __name__ == "__main__":
     )
 
     # Example 3 — mixed signals
-    predict(
+    predict_new(
         ticker   = "MSFT",
         headline = "Microsoft announces $10B share buyback amid antitrust investigation",
         summary  = "Microsoft's board approved a $10 billion stock repurchase program "

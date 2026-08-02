@@ -329,32 +329,26 @@ def load_models():
     return models, feature_names
 
 def predict_new_article(
-    current_features: dict,
-    headline: str,
-    summary: str,
-    models: dict,
-    feature_names: list
+    current_features : dict,
+    headline         : str,
+    summary          : str,
+    models           : dict,
+    feature_names    : list
 ) -> dict:
-    """
-    Predict market reaction for a new article.
-
-    Args:
-        current_features: dict of finbert + event + market features for the new article
-        headline:         article headline (used for RAG query)
-        summary:          article summary  (used for RAG query)
-        models:           loaded model dict
-        feature_names:    feature list from training
-    """
-    # Fetch RAG features for the new article
+    
     query_text   = f"{headline}. {summary}"
     rag_features = get_RAG_results(query_text, top_k=20)
 
-    # Merge all features
+    
     all_features = {**current_features, **rag_features}
 
-    # Build single-row dataframe in exact training column order
     row = pd.DataFrame([{f: all_features.get(f, np.nan) for f in feature_names}])
-    row = row.fillna(row.median(numeric_only=True))
+
+    for col in row.columns:
+        row[col] = pd.to_numeric(row[col], errors="coerce")
+
+    row = row.fillna(0)          
+    row = row.astype(np.float32) 
 
     predictions = {}
     for target, model in models.items():

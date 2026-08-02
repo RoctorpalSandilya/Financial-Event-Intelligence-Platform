@@ -1,6 +1,6 @@
 from fastapi import Depends, FastAPI, HTTPException
 from typing import Annotated
-from ML_results import predict_new_article, prepare_features_for_new_article
+from ML_results import predict_new, prepare_features_for_new_article
 import auth
 from auth import get_current_user
 from news_ingest import get_current_news
@@ -34,7 +34,7 @@ def predict(token: str, user: user_dependency):
     news= get_current_news(token)
     if not news:
         raise HTTPException(status_code=404, detail=f"No current news found for {token}.")
-    return (predict_new_article(token, news[0]["headline"], news[0]["summary"]))
+    return (predict_new(token, news[0]["headline"], news[0]["summary"]))
 
 @app.get("/forecast/{ticker}")
 def forecast(ticker: str, user: user_dependency):

@@ -2,7 +2,8 @@ import torch
 import yfinance as yf
 import pandas as pd
 import numpy as np
-from chronos import BaseChronosPipeline, Chronos2Pipeline
+from chronos import Chronos2Pipeline
+from dataclasses import dataclass
 import warnings
 warnings.filterwarnings("ignore")
 
@@ -14,6 +15,58 @@ pipeline = Chronos2Pipeline.from_pretrained(
 )
 
 OHLCV_COLS = ["Open", "High", "Low", "Close", "Volume"]
+QUANTILES  = [0.1, 0.25, 0.5, 0.75, 0.9]
+
+
+# ══════════════════════════════════════════════════════════════
+# RETURN TYPE — plain Python object, no numpy
+# ══════════════════════════════════════════════════════════════
+
+@dataclass
+class OHLCVForecast:
+    """
+    Clean Python object holding one horizon's forecast.
+    All values are plain Python floats/ints — no numpy.
+    """
+    ticker         : str
+    horizon        : str          # "10min", "1day", "1week"
+    timestamps     : list[str]    # ISO timestamp strings
+    forecasts      : list[dict]   # one dict per future step
+
+    def get_step(self, step: int) -> dict:
+        """Get forecast for a specific step (0-indexed)."""
+        return self.forecasts[step]
+
+    def get_series(self, col: str, quantile: str = "q50") -> list[float]:
+        """Get a full series e.g. get_series('Close', 'q50')."""
+        return [step[col][quantile] for step in self.forecasts]
+
+    def summary(self) -> dict:
+        """Last step summary — predicted end-of-horizon values."""
+        return {
+            "ticker"     : self.ticker,
+            "horizon"    : self.horizon,
+            "last_step"  : self.timestamps[-1],
+            "open_q50"   : self.forecasts[-1]["Open"]["q50"],
+            "high_q50"   : self.forecasts[-1]["High"]["q50"],
+            "low_q50"    : self.forecasts[-1]["Low"]["q50"],
+            "close_q50"  : self.forecasts[-1]["Close"]["q50"],
+            "volume_q50" : self.forecasts[-1]["Volume"]["q50"],
+            "close_q10"  : self.forecasts[-1]["Close"]["q10"],
+            "close_q90"  : self.forecasts[-1]["Close"]["q90"],
+        }
+
+
+@dataclass
+class AllHorizonsForecast:
+    """Master return object holding all three horizons."""
+    ticker : str
+    min10  : OHLCVForecast
+    day1   : OHLCVForecast
+    week1  : OHLCVForecast
+
+    def __getitem__(self, key: str) -> OHLCVForecast:
+        return {"10min": self.min10, "1day": self.day1, "1week": self.week1}[key]
 
 
 # ══════════════════════════════════════════════════════════════
@@ -21,18 +74,73 @@ OHLCV_COLS = ["Open", "High", "Low", "Close", "Volume"]
 # ══════════════════════════════════════════════════════════════
 
 def fetch_ohlcv(ticker: str, interval: str, period: str) -> pd.DataFrame:
-    """
-    Fetch OHLCV data for a given interval and period.
-
-    interval/period combinations supported by yfinance:
-      "1m"  → period max "7d"
-      "1h"  → period max "730d"
-      "1d"  → period max "max"
-    """
     stock = yf.Ticker(ticker)
     df    = stock.history(interval=interval, period=period)[OHLCV_COLS]
     df    = df.dropna()
+    # Strip timezone for Chronos compatibility
+    if isinstance(df.index, pd.DatetimeIndex) and df.index.tz is not None:
+        df.index = df.index.tz_localize(None)
     return df
+
+
+# ══════════════════════════════════════════════════════════════
+# PREPARE INPUT FOR predict_df
+# ══════════════════════════════════════════════════════════════
+
+def prepare_input_df(df: pd.DataFrame, ticker: str) -> pd.DataFrame:
+    """
+    Convert OHLCV DataFrame into the long format predict_df expects:
+    columns: item_id, timestamp, Open, High, Low, Close, Volume
+    """
+    input_df = df.copy().reset_index()
+    timestamp_col = input_df.columns[0]
+    input_df = input_df.rename(columns={timestamp_col: "timestamp"})
+    input_df["timestamp"] = pd.to_datetime(input_df["timestamp"]).dt.tz_localize(None)
+    input_df["item_id"]   = ticker
+    return input_df
+
+
+# ══════════════════════════════════════════════════════════════
+# PARSE predict_df OUTPUT → OHLCVForecast
+# ══════════════════════════════════════════════════════════════
+
+def parse_forecast(pred_df: pd.DataFrame, ticker: str, horizon: str) -> OHLCVForecast:
+    """
+    Convert predict_df long-format output into a clean OHLCVForecast object.
+
+    predict_df returns columns:
+      item_id, timestamp, target_name, mean, 0.1, 0.25, 0.5, 0.75, 0.9
+    """
+    # Get all unique future timestamps in order
+    timestamps = sorted(pred_df["timestamp"].unique())
+
+    forecasts = []
+    for ts in timestamps:
+        step_df = pred_df[pred_df["timestamp"] == ts]
+        step    = {}
+
+        for col in OHLCV_COLS:
+            col_row = step_df[step_df["target_name"] == col]
+            if col_row.empty:
+                step[col] = {f"q{int(q*100)}": None for q in QUANTILES}
+                step[col]["mean"] = None
+                continue
+
+            row = col_row.iloc[0]
+            step[col] = {
+                f"q{int(q*100)}": float(row[str(q)]) if str(q) in row.index else None
+                for q in QUANTILES
+            }
+            step[col]["mean"] = float(row["mean"]) if "mean" in row.index else None
+
+        forecasts.append(step)
+
+    return OHLCVForecast(
+        ticker     = ticker,
+        horizon    = horizon,
+        timestamps = [str(ts)[:19] for ts in timestamps],
+        forecasts  = forecasts
+    )
 
 
 # ══════════════════════════════════════════════════════════════
@@ -40,159 +148,114 @@ def fetch_ohlcv(ticker: str, interval: str, period: str) -> pd.DataFrame:
 # ══════════════════════════════════════════════════════════════
 
 def run_forecast(
-    df              : pd.DataFrame,
+    df               : pd.DataFrame,
+    ticker           : str,
+    horizon          : str,
     prediction_length: int,
-    ticker          : str = "asset",
-    freq            : str | None = None,
-    quantiles       : list = [0.1, 0.25, 0.5, 0.75, 0.9]
-) -> pd.DataFrame:
-    """
-    Run Chronos multivariate forecast on OHLCV data using predict_df.
-    """
-    # Prepare input DataFrame for pipeline.predict_df
-    input_df = df.copy()
-    if isinstance(input_df.index, pd.DatetimeIndex):
-        input_df.index = input_df.index.tz_localize(None)
-    input_df = input_df.reset_index()
-    
-    timestamp_col = input_df.columns[0]
-    input_df = input_df.rename(columns={timestamp_col: "timestamp"})
-    input_df["timestamp"] = pd.to_datetime(input_df["timestamp"]).dt.tz_localize(None)
-    input_df["item_id"] = ticker
+    freq             : str
+) -> OHLCVForecast:
+    input_df = prepare_input_df(df, ticker)
 
-    # Run predictions using the official predict_df interface
     pred_df = pipeline.predict_df(
-        df=input_df,
-        id_column="item_id",
-        timestamp_column="timestamp",
-        target=OHLCV_COLS,
-        prediction_length=prediction_length,
-        quantile_levels=quantiles,
-        freq=freq
+        df                = input_df,
+        id_column         = "item_id",
+        timestamp_column  = "timestamp",
+        target            = OHLCV_COLS,     # all 5 series at once
+        prediction_length = prediction_length,
+        quantile_levels   = QUANTILES,
+        freq              = freq
     )
 
-    # Pivot / restructure the long-format output back into the expected wide format
-    forecast_cols = {}
-    for col in OHLCV_COLS:
-        col_df = pred_df[pred_df["target_name"] == col].set_index("timestamp")
-        for q in quantiles:
-            forecast_cols[f"{col}_q{int(q*100)}"] = col_df[str(q)]
-        forecast_cols[f"{col}_mean"] = col_df["predictions"]
-
-    wide_df = pd.DataFrame(forecast_cols)
-    return wide_df
+    return parse_forecast(pred_df, ticker, horizon)
 
 
 # ══════════════════════════════════════════════════════════════
 # THREE HORIZON FORECASTS
 # ══════════════════════════════════════════════════════════════
 
-def forecast_next_10_minutes(ticker: str) -> pd.DataFrame:
-    """
-    Forecast next 10 minutes at 1-minute resolution.
-    Uses last 7 days of 1-minute data as context.
-    """
-    print(f"\n[{ticker}] Fetching 1-min data (last 7d)...")
+def forecast_next_10_minutes(ticker: str) -> OHLCVForecast:
+    print(f"  [{ticker}] 1-min data (last 7d)...")
     df = fetch_ohlcv(ticker, interval="1m", period="7d")
-    print(f"  Context: {len(df)} 1-min bars")
-
-    result = run_forecast(df, prediction_length=10, ticker=ticker, freq="1min")
-    print(f"  Forecast: next 10 minutes")
-    return result
+    print(f"    Context: {len(df)} bars → forecasting 10 steps")
+    return run_forecast(df, ticker, "10min", prediction_length=10, freq="1min")
 
 
-def forecast_next_1_day(ticker: str) -> pd.DataFrame:
-    """
-    Forecast next 24 hours at 1-hour resolution.
-    Uses last 2 years of hourly data as context.
-    """
-    print(f"\n[{ticker}] Fetching 1-hour data (last 2y)...")
+def forecast_next_1_day(ticker: str) -> OHLCVForecast:
+    print(f"  [{ticker}] 1-hour data (last 2y)...")
     df = fetch_ohlcv(ticker, interval="1h", period="730d")
-    print(f"  Context: {len(df)} 1-hour bars")
-
-    result = run_forecast(df, prediction_length=24, ticker=ticker, freq="1h")
-    print(f"  Forecast: next 24 hours")
-    return result
+    print(f"    Context: {len(df)} bars → forecasting 24 steps")
+    return run_forecast(df, ticker, "1day", prediction_length=24, freq="1h")
 
 
-def forecast_next_1_week(ticker: str) -> pd.DataFrame:
-    """
-    Forecast next 5 trading days (1 week) at 1-day resolution.
-    Uses full available daily history as context.
-    """
-    print(f"\n[{ticker}] Fetching daily data (full history)...")
+def forecast_next_1_week(ticker: str) -> OHLCVForecast:
+    print(f"  [{ticker}] Daily data (last 5y)...")
     df = fetch_ohlcv(ticker, interval="1d", period="5y")
-    print(f"  Context: {len(df)} daily bars")
-
-    result = run_forecast(df, prediction_length=5, ticker=ticker, freq="B")
-    print(f"  Forecast: next 5 trading days")
-    return result
+    print(f"    Context: {len(df)} bars → forecasting 5 steps")
+    return run_forecast(df, ticker, "1week", prediction_length=5, freq="B")
 
 
 # ══════════════════════════════════════════════════════════════
-# MASTER FUNCTION — ALL THREE HORIZONS AT ONCE
+# MASTER FUNCTION
 # ══════════════════════════════════════════════════════════════
 
-def predict_all_horizons(ticker: str) -> dict:
+def predict_all_horizons(ticker: str) -> AllHorizonsForecast:
     """
-    Run all three forecasts for a ticker and return results.
+    Run all three forecasts for a ticker.
 
     Returns:
-        dict with keys: "10min", "1day", "1week"
-        each value is a DataFrame with OHLCV quantile columns
+        AllHorizonsForecast — a plain Python object, no numpy
+        Access via: result.min10, result.day1, result.week1
+        Or:         result["10min"], result["1day"], result["1week"]
     """
     print(f"\n{'='*60}")
-    print(f"  CHRONOS FORECAST: {ticker}")
+    print(f"  CHRONOS-2 FORECAST: {ticker}")
     print(f"{'='*60}")
 
-    results = {
-        "10min": forecast_next_10_minutes(ticker),
-        "1day" : forecast_next_1_day(ticker),
-        "1week": forecast_next_1_week(ticker)
+    return AllHorizonsForecast(
+        ticker = ticker,
+        min10  = forecast_next_10_minutes(ticker),
+        day1   = forecast_next_1_day(ticker),
+        week1  = forecast_next_1_week(ticker)
+    )
+
+
+# ══════════════════════════════════════════════════════════════
+# PRINT RESULTS
+# ══════════════════════════════════════════════════════════════
+
+def print_results(result: AllHorizonsForecast):
+    last_close = yf.Ticker(result.ticker).history(period="1d")["Close"].iloc[-1]
+
+    labels = {
+        "10min": "NEXT 10 MINUTES (1-min bars)",
+        "1day" : "NEXT 24 HOURS (1-hour bars)",
+        "1week": "NEXT 5 TRADING DAYS (daily bars)"
     }
 
-    return results
+    for key in ["10min", "1day", "1week"]:
+        fc = result[key]
+        print(f"\n{'─'*65}")
+        print(f"  {labels[key]}")
+        print(f"{'─'*65}")
+        print(f"  {'Timestamp':<22} {'Open':>8} {'High':>8} {'Low':>8} {'Close':>8} {'Volume':>12}")
+        print(f"  {'─'*22} {'─'*8} {'─'*8} {'─'*8} {'─'*8} {'─'*12}")
 
-
-# ══════════════════════════════════════════════════════════════
-# PRINT RESULTS CLEANLY
-# ══════════════════════════════════════════════════════════════
-
-def print_results(ticker: str, results: dict):
-    last_close = yf.Ticker(ticker).history(period="1d")["Close"].iloc[-1]
-
-    for horizon, df in results.items():
-        label = {"10min": "NEXT 10 MINUTES (1-min bars)",
-                 "1day" : "NEXT 24 HOURS (1-hour bars)",
-                 "1week": "NEXT 5 TRADING DAYS (daily bars)"}[horizon]
-
-        print(f"\n{'─'*60}")
-        print(f"  {label}")
-        print(f"{'─'*60}")
-        print(f"  {'Timestamp':<25} {'Open':>8} {'High':>8} {'Low':>8} {'Close':>8} {'Volume':>12}")
-        print(f"  {'─'*25} {'─'*8} {'─'*8} {'─'*8} {'─'*8} {'─'*12}")
-
-        for ts, row in df.iterrows():
-            # Use median (q50) as the point forecast for display
+        for ts, step in zip(fc.timestamps, fc.forecasts):
             print(
-                f"  {str(ts)[:19]:<25}"
-                f" {row['Open_q50']:>8.2f}"
-                f" {row['High_q50']:>8.2f}"
-                f" {row['Low_q50']:>8.2f}"
-                f" {row['Close_q50']:>8.2f}"
-                f" {row['Volume_q50']:>12.0f}"
+                f"  {ts:<22}"
+                f" {step['Open']['q50']:>8.2f}"
+                f" {step['High']['q50']:>8.2f}"
+                f" {step['Low']['q50']:>8.2f}"
+                f" {step['Close']['q50']:>8.2f}"
+                f" {step['Volume']['q50']:>12.0f}"
             )
 
-        # Summary for the last step of each horizon
-        final_close = df["Close_q50"].iloc[-1]
-        final_low   = df["Close_q10"].iloc[-1]
-        final_high  = df["Close_q90"].iloc[-1]
-        move        = (final_close - last_close) / last_close
-
-        print(f"\n  Summary at end of horizon:")
+        s    = fc.summary()
+        move = (s["close_q50"] - last_close) / last_close
+        print(f"\n  End-of-horizon summary:")
         print(f"    Current close   : ${last_close:.2f}")
-        print(f"    Predicted close : ${final_close:.2f}  ({move:+.2%})")
-        print(f"    80% range       : ${final_low:.2f} — ${final_high:.2f}")
+        print(f"    Predicted close : ${s['close_q50']:.2f}  ({move:+.2%})")
+        print(f"    80% range       : ${s['close_q10']:.2f} — ${s['close_q90']:.2f}")
 
 
 # ══════════════════════════════════════════════════════════════
@@ -200,15 +263,25 @@ def print_results(ticker: str, results: dict):
 # ══════════════════════════════════════════════════════════════
 
 if __name__ == "__main__":
-    tickers = ["AAPL", "NVDA", "MSFT"]
+    tickers = ["AAPL"]
 
     for ticker in tickers:
-        results = predict_all_horizons(ticker)
-        print(f"Forecasts completed for {ticker}.\n")
-        print_results(ticker, results)
+        result = predict_all_horizons(ticker)
 
-        # Save each horizon to CSV
-        # for horizon, df in results.items():
-        #     filename = f"{ticker}_{horizon}_forecast.csv"
-        #     df.to_csv(filename)
-        #     print(f"  Saved: {filename}")
+        # ── Access as plain Python object ──────────────────────
+        print(f"\n10-min forecast steps : {len(result.min10.forecasts)}")
+        print(f"1-day  forecast steps : {len(result.day1.forecasts)}")
+        print(f"1-week forecast steps : {len(result.week1.forecasts)}")
+
+        # Get a specific value — all plain Python floats
+        close_tomorrow = result.day1.forecasts[0]["Close"]["q50"]
+        print(f"Predicted close (1h from now): ${close_tomorrow:.2f}")
+
+        # Get a full series as a plain Python list
+        close_series = result.week1.get_series("Close", "q50")
+        print(f"Weekly close forecasts: {close_series}")
+
+        # Get summary dict
+        print(f"\n5-day summary: {result.week1.summary()}")
+
+        print_results(result)
