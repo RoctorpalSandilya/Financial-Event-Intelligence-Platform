@@ -1,8 +1,10 @@
 # predict_example.py
-import numpy as np
-from datetime import datetime, timedelta
-import yfinance as yf
+from functools import wraps
 
+import numpy as np
+from datetime import datetime, time, timedelta
+import yfinance as yf
+from Benchmarking import measure_latency
 import db_models
 import embedding
 from RAG       import get_RAG_results
@@ -11,7 +13,7 @@ from event_extraction_service import extract_events_from_news
 from market_data_service import get_all_features
 from ML_model   import load_models, predict_new_article
 
-
+@measure_latency
 def prepare_features_for_new_article(ticker: str, headline: str, summary: str) -> dict:
     """
     Given a new article, compute ALL current features
@@ -91,6 +93,7 @@ def prepare_features_for_new_article(ticker: str, headline: str, summary: str) -
     return features
 
 
+@measure_latency
 def predict_new(ticker: str, headline: str, summary: str):
     """
     Full prediction pipeline for a new article.

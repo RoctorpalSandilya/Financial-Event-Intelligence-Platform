@@ -1,9 +1,11 @@
+from Benchmarking import measure_latency
 from langchain_ollama import ChatOllama
 from pydantic import BaseModel, Field
 from langchain_core.prompts import PromptTemplate
 from concurrent.futures import ThreadPoolExecutor, as_completed
 import db_models
 import time
+
 
 llm = ChatOllama(
     model       = "qwen2.5:3b",
@@ -57,6 +59,7 @@ class Events(BaseModel):
 llm_structured = llm.with_structured_output(Events)
 chain          = event_extraction_prompt | llm_structured
 
+@measure_latency
 def extract_events_from_news(summary: str, max_retries: int = 3) -> Events | None:
     for attempt in range(max_retries):
         try:

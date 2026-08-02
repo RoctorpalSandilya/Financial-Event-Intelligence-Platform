@@ -1,7 +1,8 @@
+from Benchmarking import measure_latency
 import yfinance as yf
 import pandas as pd
 import numpy as np
-from datetime import datetime, timedelta
+from datetime import datetime, time, timedelta
 import db_models
 
 def safe(val):
@@ -24,6 +25,7 @@ def get_market_return(market_ticker, start, end, n_days=1):
             return None
         return (mdf["Close"].iloc[-1] - mdf["Close"].iloc[-(n_days+1)]) / mdf["Close"].iloc[-(n_days+1)]
 
+@measure_latency
 def get_post_market_return(ticker, news_date):
     """
     news_date should be the actual news published date (YYYY-MM-DD)
@@ -82,6 +84,7 @@ def get_post_market_return(ticker, news_date):
 
     return features
 
+@measure_latency
 def get_all_features(ticker: str, date: str) -> dict:
     target_date = datetime.strptime(date, "%Y-%m-%d")
 

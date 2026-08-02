@@ -1,3 +1,6 @@
+from functools import wraps
+from time import time
+from Benchmarking import measure_latency
 from transformers import BertTokenizer, BertForSequenceClassification
 import db_models
 import torch
@@ -10,6 +13,7 @@ model= BertForSequenceClassification.from_pretrained(model_name)
 model= model.to(device)
 model.eval()
 
+@measure_latency
 def get_sentiment(text: str) -> dict:
     inputs = tokenizer(
         text,

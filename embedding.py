@@ -1,11 +1,13 @@
+from functools import wraps
+from Benchmarking import measure_latency
 import db_models
 from langchain_ollama import OllamaEmbeddings
 from concurrent.futures import ThreadPoolExecutor, as_completed
-import time
+import time 
 
 model = OllamaEmbeddings(model="nomic-embed-text")
 
-
+@measure_latency
 def get_embedding(text: str, max_retries: int = 3) -> list | None:
     for attempt in range(max_retries):
         try:

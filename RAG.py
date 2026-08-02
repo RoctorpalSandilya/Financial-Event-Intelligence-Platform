@@ -1,14 +1,16 @@
+from functools import wraps
+from Benchmarking import measure_latency
 import db_models
 import retrieval
 import pandas as pd
 from concurrent.futures import ThreadPoolExecutor, as_completed
 import time
 
-
 # ══════════════════════════════════════════════════════════════
 # CORE RAG FUNCTION (unchanged from your existing code)
 # ══════════════════════════════════════════════════════════════
 
+@measure_latency
 def get_RAG_results(query_text: str, top_k: int = 20) -> dict:
     similar_news = retrieval.retrieve_similar_news(query_text, top_k=top_k)
 

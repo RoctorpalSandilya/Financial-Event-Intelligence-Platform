@@ -5,14 +5,16 @@ import auth
 from auth import get_current_user
 from news_ingest import get_current_news
 from Chronos_service import predict_all_horizons, fetch_ohlcv
+import time
+import numpy as np
+from Benchmarking import measure_latency   
 
 app= FastAPI()
 app.include_router(auth.router)  
 user_dependency= Annotated[str, Depends(get_current_user)]
 
-import numpy as np
-
 @app.get("/features/{ticker}")
+@measure_latency
 def get_features(ticker: str, user: user_dependency):
     if user is None:
         raise HTTPException(status_code=401, detail="Unauthorized")
@@ -22,12 +24,14 @@ def get_features(ticker: str, user: user_dependency):
     return prepare_features_for_new_article(ticker, news[0]["headline"], news[0]["summary"]) 
 
 @app.get("/news/{ticker}")
+@measure_latency
 def get_news(ticker: str, user: user_dependency):
     if user is None:
         raise HTTPException(status_code=401, detail="Unauthorized")
     return get_current_news(ticker)
 
 @app.get("/predict/{token}")
+@measure_latency
 def predict(token: str, user: user_dependency):
     if user is None:
         raise HTTPException(status_code=401, detail="Unauthorized")
@@ -37,6 +41,7 @@ def predict(token: str, user: user_dependency):
     return (predict_new(token, news[0]["headline"], news[0]["summary"]))
 
 @app.get("/forecast/{ticker}")
+@measure_latency
 def forecast(ticker: str, user: user_dependency):
     if user is None:
         raise HTTPException(status_code=401, detail="Unauthorized")
@@ -46,6 +51,7 @@ def forecast(ticker: str, user: user_dependency):
     return (results)
 
 @app.get("/candlesticks/{ticker}/{horizon}")
+@measure_latency
 def get_candlesticks(ticker: str, horizon: str, user: user_dependency):
     if user is None:
         raise HTTPException(status_code=401, detail="Unauthorized")

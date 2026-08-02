@@ -1,0 +1,46 @@
+============================================================
+BENCHMARKING RESULTS BEFORE ANY OPTIMIZATION
+============================================================
+
+API: /features/AAPL
+------------------------------------------------------------
+get_current_news                  2.4710 sec
+get_sentiment                     0.2922 sec
+extract_events_from_news         10.2745 sec
+get_all_features                  6.5605 sec
+prepare_features_for_new_article 17.7261 sec
+get_features (Total)             20.1974 sec
+
+API: /news/AAPL
+------------------------------------------------------------
+get_current_news                  3.1872 sec
+get_news (Total)                  3.1873 sec
+
+API: /predict/AAPL
+------------------------------------------------------------
+get_current_news                  2.5565 sec
+get_sentiment                     0.0535 sec
+extract_events_from_news          5.1115 sec
+get_all_features                  0.4112 sec
+prepare_features_for_new_article  5.6319 sec
+get_embedding                     1.3094 sec
+retrieve_similar_news             3.9659 sec
+get_RAG_results                   4.3934 sec
+get_embedding (2nd)               0.1149 sec
+retrieve_similar_news (2nd)       0.5177 sec
+get_RAG_results (2nd)             0.7718 sec
+predict_new_article               0.8621 sec
+predict_new                      11.1577 sec
+predict (Total)                  13.7145 sec
+
+API: /forecast/AAPL
+------------------------------------------------------------
+forecast_next_10_minutes          1.4846 sec
+forecast_next_1_day               1.0564 sec
+forecast_next_1_week              0.4268 sec
+predict_all_horizons              2.9695 sec
+forecast (Total)                  2.9696 sec
+
+API: /candlesticks/AAPL/1day
+------------------------------------------------------------
+get_candlesticks                  0.5919 sec

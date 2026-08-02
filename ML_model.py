@@ -1,4 +1,7 @@
 # xgboost_trainer.py
+from functools import wraps
+import time
+from Benchmarking import measure_latency
 import pandas as pd
 import numpy as np
 import xgboost as xgb
@@ -328,6 +331,7 @@ def load_models():
     print(f"Loaded {len(models)} models")
     return models, feature_names
 
+@measure_latency
 def predict_new_article(
     current_features : dict,
     headline         : str,

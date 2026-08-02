@@ -1,3 +1,5 @@
+import time as time_module
+from functools import wraps
 import torch
 import yfinance as yf
 import pandas as pd
@@ -6,6 +8,8 @@ from chronos import Chronos2Pipeline
 from dataclasses import dataclass
 import warnings
 warnings.filterwarnings("ignore")
+from Benchmarking import measure_latency
+
 
 # ── Load model once ───────────────────────────────────────────
 pipeline = Chronos2Pipeline.from_pretrained(
@@ -172,7 +176,7 @@ def run_forecast(
 # ══════════════════════════════════════════════════════════════
 # THREE HORIZON FORECASTS
 # ══════════════════════════════════════════════════════════════
-
+@measure_latency
 def forecast_next_10_minutes(ticker: str) -> OHLCVForecast:
     print(f"  [{ticker}] 1-min data (last 7d)...")
     df = fetch_ohlcv(ticker, interval="1m", period="7d")
@@ -180,6 +184,7 @@ def forecast_next_10_minutes(ticker: str) -> OHLCVForecast:
     return run_forecast(df, ticker, "10min", prediction_length=10, freq="1min")
 
 
+@measure_latency
 def forecast_next_1_day(ticker: str) -> OHLCVForecast:
     print(f"  [{ticker}] 1-hour data (last 2y)...")
     df = fetch_ohlcv(ticker, interval="1h", period="730d")
@@ -187,6 +192,7 @@ def forecast_next_1_day(ticker: str) -> OHLCVForecast:
     return run_forecast(df, ticker, "1day", prediction_length=24, freq="1h")
 
 
+@measure_latency
 def forecast_next_1_week(ticker: str) -> OHLCVForecast:
     print(f"  [{ticker}] Daily data (last 5y)...")
     df = fetch_ohlcv(ticker, interval="1d", period="5y")
@@ -196,8 +202,9 @@ def forecast_next_1_week(ticker: str) -> OHLCVForecast:
 
 # ══════════════════════════════════════════════════════════════
 # MASTER FUNCTION
-# ══════════════════════════════════════════════════════════════
+# ════════════════════════════════════
 
+@measure_latency
 def predict_all_horizons(ticker: str) -> AllHorizonsForecast:
     """
     Run all three forecasts for a ticker.

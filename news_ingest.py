@@ -4,9 +4,11 @@ from datetime import datetime, date, timedelta
 import time
 import os
 from dotenv import load_dotenv
+from Benchmarking import measure_latency
 
 load_dotenv()
 
+@measure_latency
 def get_current_news(ticker):
     api_key= os.getenv("FINNHUB_API_KEY")
     if not api_key:
