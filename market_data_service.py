@@ -4,6 +4,7 @@ import pandas as pd
 import numpy as np
 from datetime import datetime, time, timedelta
 import db_models
+from redis_caching import cache
 
 def safe(val):
         """Convert NaN/None to None for clean DB storage."""
@@ -26,6 +27,7 @@ def get_market_return(market_ticker, start, end, n_days=1):
         return (mdf["Close"].iloc[-1] - mdf["Close"].iloc[-(n_days+1)]) / mdf["Close"].iloc[-(n_days+1)]
 
 @measure_latency
+@cache(ttl_seconds=300)
 def get_post_market_return(ticker, news_date):
     """
     news_date should be the actual news published date (YYYY-MM-DD)
@@ -85,6 +87,7 @@ def get_post_market_return(ticker, news_date):
     return features
 
 @measure_latency
+@cache(ttl_seconds=300)
 def get_all_features(ticker: str, date: str) -> dict:
     target_date = datetime.strptime(date, "%Y-%m-%d")
 

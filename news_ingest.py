@@ -5,10 +5,12 @@ import time
 import os
 from dotenv import load_dotenv
 from Benchmarking import measure_latency
+from redis_caching import cache
 
 load_dotenv()
 
 @measure_latency
+@cache(ttl_seconds=300)
 def get_current_news(ticker):
     api_key= os.getenv("FINNHUB_API_KEY")
     if not api_key:

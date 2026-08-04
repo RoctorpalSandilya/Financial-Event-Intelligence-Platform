@@ -1,4 +1,4 @@
-from functools import wraps
+from redis_caching import cache
 from Benchmarking import measure_latency
 import db_models
 from langchain_ollama import OllamaEmbeddings
@@ -8,6 +8,7 @@ import time
 model = OllamaEmbeddings(model="nomic-embed-text")
 
 @measure_latency
+@cache(ttl_seconds=300)
 def get_embedding(text: str, max_retries: int = 3) -> list | None:
     for attempt in range(max_retries):
         try:

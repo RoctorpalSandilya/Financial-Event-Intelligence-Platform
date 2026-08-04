@@ -1,4 +1,4 @@
-from functools import wraps
+from redis_caching import cache
 from Benchmarking import measure_latency
 import db_models
 import retrieval
@@ -6,11 +6,9 @@ import pandas as pd
 from concurrent.futures import ThreadPoolExecutor, as_completed
 import time
 
-# ══════════════════════════════════════════════════════════════
-# CORE RAG FUNCTION (unchanged from your existing code)
-# ══════════════════════════════════════════════════════════════
 
 @measure_latency
+@cache(ttl_seconds=300)
 def get_RAG_results(query_text: str, top_k: int = 20) -> dict:
     similar_news = retrieval.retrieve_similar_news(query_text, top_k=top_k)
 
@@ -120,11 +118,6 @@ def get_RAG_results(query_text: str, top_k: int = 20) -> dict:
     }
 
 
-# ══════════════════════════════════════════════════════════════
-# TABLE CREATION — dynamic so it matches exactly what
-# get_RAG_results() returns without hardcoding column names
-# ══════════════════════════════════════════════════════════════
-
 def create_rag_features_table(cursor):
     """
     Create rag_features table dynamically based on what
@@ -139,7 +132,6 @@ def create_rag_features_table(cursor):
                            "make sure news_embeddings, sentiment, event, market, market2 "
                            "tables all have data.")
 
-    # Build column definitions — all are FLOAT except the meta count col
     col_defs = []
     for col_name, val in sample.items():
         if col_name == "similar_events_count":
@@ -157,7 +149,6 @@ def create_rag_features_table(cursor):
         );
     """)
 
-    # Unique index to prevent duplicates and speed up lookups
     cursor.execute("""
         CREATE UNIQUE INDEX IF NOT EXISTS rag_features2_news_id_idx
         ON rag_features2 (news_id);
@@ -166,10 +157,6 @@ def create_rag_features_table(cursor):
     print(f"rag_features2 table ready with {len(col_defs)} feature columns")
     return list(sample.keys())   # return column names for use in insert
 
-
-# ══════════════════════════════════════════════════════════════
-# BATCH PROCESSING
-# ══════════════════════════════════════════════════════════════
 
 def process_one_article(item: dict, top_k: int = 20) -> dict:
     """Process a single article — called in parallel."""

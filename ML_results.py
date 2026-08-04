@@ -1,6 +1,5 @@
 # predict_example.py
-from functools import wraps
-
+from redis_caching import cache
 import numpy as np
 from datetime import datetime, time, timedelta
 import yfinance as yf
@@ -14,6 +13,7 @@ from market_data_service import get_all_features
 from ML_model   import load_models, predict_new_article
 
 @measure_latency
+@cache(ttl_seconds=300)
 def prepare_features_for_new_article(ticker: str, headline: str, summary: str) -> dict:
     """
     Given a new article, compute ALL current features
@@ -94,6 +94,7 @@ def prepare_features_for_new_article(ticker: str, headline: str, summary: str) -
 
 
 @measure_latency
+@cache(ttl_seconds=300)
 def predict_new(ticker: str, headline: str, summary: str):
     """
     Full prediction pipeline for a new article.

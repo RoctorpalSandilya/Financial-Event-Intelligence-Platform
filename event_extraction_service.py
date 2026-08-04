@@ -5,7 +5,7 @@ from langchain_core.prompts import PromptTemplate
 from concurrent.futures import ThreadPoolExecutor, as_completed
 import db_models
 import time
-
+from redis_caching import cache
 
 llm = ChatOllama(
     model       = "qwen2.5:3b",
@@ -60,6 +60,7 @@ llm_structured = llm.with_structured_output(Events)
 chain          = event_extraction_prompt | llm_structured
 
 @measure_latency
+@cache(ttl_seconds=300)
 def extract_events_from_news(summary: str, max_retries: int = 3) -> Events | None:
     for attempt in range(max_retries):
         try:

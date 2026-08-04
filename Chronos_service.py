@@ -9,9 +9,8 @@ from dataclasses import dataclass
 import warnings
 warnings.filterwarnings("ignore")
 from Benchmarking import measure_latency
+from redis_caching import cache
 
-
-# ── Load model once ───────────────────────────────────────────
 pipeline = Chronos2Pipeline.from_pretrained(
     "amazon/chronos-2",
     device_map  = "cuda",
@@ -20,11 +19,6 @@ pipeline = Chronos2Pipeline.from_pretrained(
 
 OHLCV_COLS = ["Open", "High", "Low", "Close", "Volume"]
 QUANTILES  = [0.1, 0.25, 0.5, 0.75, 0.9]
-
-
-# ══════════════════════════════════════════════════════════════
-# RETURN TYPE — plain Python object, no numpy
-# ══════════════════════════════════════════════════════════════
 
 @dataclass
 class OHLCVForecast:
@@ -73,10 +67,6 @@ class AllHorizonsForecast:
         return {"10min": self.min10, "1day": self.day1, "1week": self.week1}[key]
 
 
-# ══════════════════════════════════════════════════════════════
-# DATA FETCHING
-# ══════════════════════════════════════════════════════════════
-
 def fetch_ohlcv(ticker: str, interval: str, period: str) -> pd.DataFrame:
     stock = yf.Ticker(ticker)
     df    = stock.history(interval=interval, period=period)[OHLCV_COLS]
@@ -86,10 +76,6 @@ def fetch_ohlcv(ticker: str, interval: str, period: str) -> pd.DataFrame:
         df.index = df.index.tz_localize(None)
     return df
 
-
-# ══════════════════════════════════════════════════════════════
-# PREPARE INPUT FOR predict_df
-# ══════════════════════════════════════════════════════════════
 
 def prepare_input_df(df: pd.DataFrame, ticker: str) -> pd.DataFrame:
     """
@@ -103,10 +89,6 @@ def prepare_input_df(df: pd.DataFrame, ticker: str) -> pd.DataFrame:
     input_df["item_id"]   = ticker
     return input_df
 
-
-# ══════════════════════════════════════════════════════════════
-# PARSE predict_df OUTPUT → OHLCVForecast
-# ══════════════════════════════════════════════════════════════
 
 def parse_forecast(pred_df: pd.DataFrame, ticker: str, horizon: str) -> OHLCVForecast:
     """
@@ -146,11 +128,6 @@ def parse_forecast(pred_df: pd.DataFrame, ticker: str, horizon: str) -> OHLCVFor
         forecasts  = forecasts
     )
 
-
-# ══════════════════════════════════════════════════════════════
-# CORE FORECAST FUNCTION
-# ══════════════════════════════════════════════════════════════
-
 def run_forecast(
     df               : pd.DataFrame,
     ticker           : str,
@@ -173,10 +150,8 @@ def run_forecast(
     return parse_forecast(pred_df, ticker, horizon)
 
 
-# ══════════════════════════════════════════════════════════════
-# THREE HORIZON FORECASTS
-# ══════════════════════════════════════════════════════════════
 @measure_latency
+@cache(ttl_seconds=300)
 def forecast_next_10_minutes(ticker: str) -> OHLCVForecast:
     print(f"  [{ticker}] 1-min data (last 7d)...")
     df = fetch_ohlcv(ticker, interval="1m", period="7d")
@@ -185,6 +160,7 @@ def forecast_next_10_minutes(ticker: str) -> OHLCVForecast:
 
 
 @measure_latency
+@cache(ttl_seconds=300)
 def forecast_next_1_day(ticker: str) -> OHLCVForecast:
     print(f"  [{ticker}] 1-hour data (last 2y)...")
     df = fetch_ohlcv(ticker, interval="1h", period="730d")
@@ -193,6 +169,7 @@ def forecast_next_1_day(ticker: str) -> OHLCVForecast:
 
 
 @measure_latency
+@cache(ttl_seconds=300)
 def forecast_next_1_week(ticker: str) -> OHLCVForecast:
     print(f"  [{ticker}] Daily data (last 5y)...")
     df = fetch_ohlcv(ticker, interval="1d", period="5y")
@@ -200,11 +177,8 @@ def forecast_next_1_week(ticker: str) -> OHLCVForecast:
     return run_forecast(df, ticker, "1week", prediction_length=5, freq="B")
 
 
-# ══════════════════════════════════════════════════════════════
-# MASTER FUNCTION
-# ════════════════════════════════════
-
 @measure_latency
+@cache(ttl_seconds=300)
 def predict_all_horizons(ticker: str) -> AllHorizonsForecast:
     """
     Run all three forecasts for a ticker.
@@ -225,10 +199,6 @@ def predict_all_horizons(ticker: str) -> AllHorizonsForecast:
         week1  = forecast_next_1_week(ticker)
     )
 
-
-# ══════════════════════════════════════════════════════════════
-# PRINT RESULTS
-# ══════════════════════════════════════════════════════════════
 
 def print_results(result: AllHorizonsForecast):
     last_close = yf.Ticker(result.ticker).history(period="1d")["Close"].iloc[-1]
@@ -264,10 +234,6 @@ def print_results(result: AllHorizonsForecast):
         print(f"    Predicted close : ${s['close_q50']:.2f}  ({move:+.2%})")
         print(f"    80% range       : ${s['close_q10']:.2f} — ${s['close_q90']:.2f}")
 
-
-# ══════════════════════════════════════════════════════════════
-# RUN
-# ══════════════════════════════════════════════════════════════
 
 if __name__ == "__main__":
     tickers = ["AAPL"]

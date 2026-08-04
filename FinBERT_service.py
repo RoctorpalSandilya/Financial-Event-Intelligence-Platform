@@ -4,6 +4,7 @@ from Benchmarking import measure_latency
 from transformers import BertTokenizer, BertForSequenceClassification
 import db_models
 import torch
+from redis_caching import cache
 
 labels= ["positive", "negative", "neutral"]
 device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
@@ -14,6 +15,7 @@ model= model.to(device)
 model.eval()
 
 @measure_latency
+@cache(ttl_seconds=300)
 def get_sentiment(text: str) -> dict:
     inputs = tokenizer(
         text,

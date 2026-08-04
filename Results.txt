@@ -44,3 +44,66 @@ forecast (Total)                  2.9696 sec
 API: /candlesticks/AAPL/1day
 ------------------------------------------------------------
 get_candlesticks                  0.5919 sec
+
+================================================================================
+LOCUST LOAD TEST RESULTS SUMMARY BEFORE OPTIMIZATION
+================================================================================
+
+Test Configuration:
+- Tool          : Locust
+- Host          : http://localhost:8000
+- Test Date     : August 2026
+
+--------------------------------------------------------------------------------
+1. 10 CONCURRENT USERS
+--------------------------------------------------------------------------------
+Endpoint                        Requests   Fails   Median     95%ile     Average     Max
+--------------------------------------------------------------------------------
+POST /auth/login                    10       0      2.5s       2.6s       2.5s       2.6s
+GET  /candlesticks/{ticker}/1day     6       0      0.54s      0.74s      0.59s      0.74s
+GET  /features/{ticker}             24       0     29.0s      39.0s      27.0s      40.0s
+GET  /forecast/{ticker}              9       0      8.6s       9.1s       7.4s       9.1s
+GET  /news/{ticker}                 25       0      4.6s       8.0s       4.9s      11.4s
+GET  /predict/{ticker}              17       0     34.0s      46.0s      35.4s      46.3s
+--------------------------------------------------------------------------------
+Aggregated                          91       0      8.8s      41.0s      16.1s      46.3s
+Overall RPS: ~0.5 | Failure Rate: 0%
+
+--------------------------------------------------------------------------------
+2. 30 CONCURRENT USERS
+--------------------------------------------------------------------------------
+Endpoint                        Requests   Fails   Median     95%ile     Average     Max
+--------------------------------------------------------------------------------
+POST /auth/login                    30       0      2.7s       3.0s       2.7s       3.1s
+GET  /candlesticks/{ticker}/1day     9       0      0.64s      1.1s       0.74s      1.1s
+GET  /features/{ticker}              8       0    112.0s     173.0s     109.3s     173.0s
+GET  /forecast/{ticker}             17       0     71.0s      94.0s      62.1s      94.1s
+GET  /news/{ticker}                 30       0      3.2s       4.5s       3.3s       5.3s
+GET  /predict/{ticker}              12       0    103.0s     172.0s      98.2s     171.7s
+--------------------------------------------------------------------------------
+Aggregated                         106       0      3.2s     133.0s      31.1s     173.0s
+Overall RPS: ~0.3 | Failure Rate: 0%
+
+--------------------------------------------------------------------------------
+3. 100 CONCURRENT USERS
+--------------------------------------------------------------------------------
+Endpoint                        Requests   Fails   Median     95%ile     Average     Max
+--------------------------------------------------------------------------------
+POST /auth/login                    91       0      9.6s     134.0s      45.9s     136.7s
+GET  /candlesticks/{ticker}/1day    17       0      5.5s      60.0s      18.2s      60.4s
+GET  /features/{ticker}             20       1    122.0s     191.0s     109.0s     191.2s
+GET  /forecast/{ticker}             14       0     62.0s      79.0s      59.2s      79.5s
+GET  /news/{ticker}                 53       0      5.0s      56.0s      17.8s      69.8s
+GET  /predict/{ticker}              15       5     56.0s     185.0s      74.4s     185.4s
+--------------------------------------------------------------------------------
+Aggregated                         210       6     13.0s     141.0s      45.5s     191.2s
+Overall RPS: ~0.5 | Failure Rate: ~2.9%
+
+================================================================================
+KEY OBSERVATIONS
+================================================================================
+- /features and /predict are the biggest bottlenecks (30s → 100s+)
+- System starts failing at 100 users (especially /predict)
+- Throughput remains extremely low (~0.3–0.5 RPS)
+- Application does not scale beyond ~10-15 concurrent users on heavy endpoints
+================================================================================

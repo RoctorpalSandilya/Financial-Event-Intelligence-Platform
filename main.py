@@ -8,6 +8,7 @@ from Chronos_service import predict_all_horizons, fetch_ohlcv
 import time
 import numpy as np
 from Benchmarking import measure_latency   
+from redis_caching import cache
 
 app= FastAPI()
 app.include_router(auth.router)  
@@ -15,6 +16,7 @@ user_dependency= Annotated[str, Depends(get_current_user)]
 
 @app.get("/features/{ticker}")
 @measure_latency
+@cache(ttl_seconds=300)
 def get_features(ticker: str, user: user_dependency):
     if user is None:
         raise HTTPException(status_code=401, detail="Unauthorized")
@@ -25,6 +27,7 @@ def get_features(ticker: str, user: user_dependency):
 
 @app.get("/news/{ticker}")
 @measure_latency
+@cache(ttl_seconds=300)
 def get_news(ticker: str, user: user_dependency):
     if user is None:
         raise HTTPException(status_code=401, detail="Unauthorized")
@@ -32,6 +35,7 @@ def get_news(ticker: str, user: user_dependency):
 
 @app.get("/predict/{token}")
 @measure_latency
+@cache(ttl_seconds=300)
 def predict(token: str, user: user_dependency):
     if user is None:
         raise HTTPException(status_code=401, detail="Unauthorized")
@@ -42,6 +46,7 @@ def predict(token: str, user: user_dependency):
 
 @app.get("/forecast/{ticker}")
 @measure_latency
+@cache(ttl_seconds=300)
 def forecast(ticker: str, user: user_dependency):
     if user is None:
         raise HTTPException(status_code=401, detail="Unauthorized")
@@ -52,6 +57,7 @@ def forecast(ticker: str, user: user_dependency):
 
 @app.get("/candlesticks/{ticker}/{horizon}")
 @measure_latency
+@cache(ttl_seconds=300)
 def get_candlesticks(ticker: str, horizon: str, user: user_dependency):
     if user is None:
         raise HTTPException(status_code=401, detail="Unauthorized")
