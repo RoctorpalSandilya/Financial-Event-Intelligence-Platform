@@ -44,7 +44,7 @@ def get_RAG_results(query_text: str, top_k: int = 20) -> dict:
             FROM sentiment  s
             JOIN event      e  ON e.news_id  = s.news_id
             JOIN market     m  ON m.news_id  = s.news_id
-            JOIN market2    m2 ON m2.news_id = s.news_id
+            JOIN market_post m2 ON m2.news_id = s.news_id
             WHERE s.news_id = %s
         """, (item["news_id"], item["similarity"], item["news_id"]))
 

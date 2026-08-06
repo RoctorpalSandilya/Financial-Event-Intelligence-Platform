@@ -105,11 +105,12 @@ const Auth = {
       } else {
         const data = await apiFetch('/auth/login', {
           method: 'POST',
-          body: { email, password },
+          isFormData: true,
+          body: { username: email, password },
         });
 
-        setToken(data.token);
-        setUser(data.user);
+        setToken(data.access_token);
+        setUser({ name: email.split('@')[0], email: email, avatar: null });
       }
 
       // Success animation
@@ -177,20 +178,17 @@ const Auth = {
         setToken('demo_jwt_token_' + Date.now());
         setUser(mockUser);
       } else {
-        const data = await apiFetch('/auth/signup', {
+        await apiFetch('/auth/signup', {
           method: 'POST',
-          body: { name, email, password },
+          body: { username: name, email, password },
         });
-
-        setToken(data.token);
-        setUser(data.user);
       }
 
       this.flashSuccess(submitBtn);
-      showToast('Account created! Welcome to FinVision.', 'success');
+      showToast('Account created successfully! Please log in.', 'success');
 
       await new Promise(r => setTimeout(r, 600));
-      App.navigate('#dashboard');
+      App.navigate('#login');
     } catch (err) {
       showToast(err.message || 'Signup failed. Please try again.', 'error');
       this.shakeForm(form);

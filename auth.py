@@ -75,6 +75,10 @@ class LoginRequest(BaseModel):
     username: str = Field(...)
     password: str = Field(...)
 
+class ChangePasswordRequest(BaseModel):
+    currentPassword: str = Field(...)
+    newPassword: str = Field(...)
+
 class Token(BaseModel):
     access_token: str
     token_type: str
@@ -85,13 +89,14 @@ def login(form_data: OAuth2PasswordRequestForm = Depends()):
     conn, cursor = get_db_connection()
     create_user_table(cursor)
     try:
-        cursor.execute("SELECT password_hash FROM users WHERE username = %s", (form_data.username,))
+        cursor.execute("SELECT username, password_hash FROM users WHERE username = %s OR email = %s", (form_data.username, form_data.username))
         result = cursor.fetchone()
         
-        if not result or not bcrypt_context.verify(form_data.password, result[0]):
+        if not result or not bcrypt_context.verify(form_data.password, result[1]):
             raise HTTPException(status_code=401, detail="Invalid username or password")
         
-        access_token = create_access_token(form_data.username)
+        db_username = result[0]
+        access_token = create_access_token(db_username)
         return {"access_token": access_token, "token_type": "bearer"}
     finally:
         cursor.close()
@@ -128,15 +133,18 @@ async def logout(token: Annotated[str, Depends(oauth2_bearer)]):
         raise HTTPException(status_code=400, detail="Logout failed")
 
 
-@router.put("/change_password/{username}")
-def change_password(username: str, new_password: str):
+@router.post("/change-password")
+def change_password(request: ChangePasswordRequest, current_user: str = Depends(get_current_user)):
     conn, cursor = get_db_connection()
     create_user_table(cursor)
-    new_password_hash = hash_password(new_password)
     try:
-        cursor.execute("UPDATE users SET password_hash = %s WHERE username = %s", (new_password_hash, username))
-        if cursor.rowcount == 0:
-            raise HTTPException(status_code=404, detail="User not found.")
+        cursor.execute("SELECT password_hash FROM users WHERE username = %s", (current_user,))
+        result = cursor.fetchone()
+        if not result or not bcrypt_context.verify(request.currentPassword, result[0]):
+            raise HTTPException(status_code=400, detail="Invalid current password")
+        
+        new_password_hash = hash_password(request.newPassword)
+        cursor.execute("UPDATE users SET password_hash = %s WHERE username = %s", (new_password_hash, current_user))
         conn.commit()
         return JSONResponse(content={"message": "Password changed successfully."}, status_code=200)
     except Exception as e:

@@ -4,8 +4,8 @@
    ============================================================ */
 
 // ── Configuration ──────────────────────────────────────────────
-const API_BASE_URL = 'http://localhost:8000/api'; // Backend URL — configure per environment
-const DEMO_MODE = true; // true = use MOCK_DATA; false = hit real API
+const API_BASE_URL = 'http://localhost:8000'; // Backend URL — configure per environment
+const DEMO_MODE = false; // true = use MOCK_DATA; false = hit real API
 
 // In-memory fallback if localStorage is blocked (e.g. strict file:// protocol security)
 const _memoryStorage = {};
@@ -83,15 +83,30 @@ async function apiFetch(endpoint, options = {}) {
   }
 
   /* ---- Real API call ---- */
-  const headers = { 'Content-Type': 'application/json', ...(options.headers || {}) };
+  const headers = { ...(options.headers || {}) };
   const token = getToken();
   if (token) headers['Authorization'] = `Bearer ${token}`;
+
+  let body = options.body;
+  if (body) {
+    if (options.isFormData) {
+      headers['Content-Type'] = 'application/x-www-form-urlencoded';
+      const params = new URLSearchParams();
+      for (const key in body) {
+        params.append(key, body[key]);
+      }
+      body = params.toString();
+    } else {
+      headers['Content-Type'] = 'application/json';
+      body = JSON.stringify(body);
+    }
+  }
 
   try {
     const res = await fetch(`${API_BASE_URL}${endpoint}`, {
       ...options,
       headers,
-      body: options.body ? JSON.stringify(options.body) : undefined,
+      body,
     });
 
     const data = await res.json().catch(() => ({}));

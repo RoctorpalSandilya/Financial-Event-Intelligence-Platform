@@ -2,9 +2,11 @@
  * FinVision — Charts Module
  * 
  * Canvas-based charting for:
- *   1. Interactive price line/area chart with animated draw-in, gradient fill,
- *      crosshair tooltip, and smooth bezier curves.
- *   2. Animated hero candlestick chart with glow effects and infinite loop.
+ *   1. Interactive candlestick chart with animated draw-in, custom wicks/bodies,
+ *      crosshair tooltip, and detailed hover info.
+ *   2. Advanced probabilistic forecast chart showing historical context
+ *      and the Chronos confidence interval cone (q10 to q90 region).
+ *   3. Animated hero candlestick chart with glow effects and infinite loop.
  *
  * Targets:
  *   - #price-chart   (responsive width × 350px, inside .chart-section)
@@ -14,7 +16,7 @@
 const Charts = {
 
   /* ═══════════════════════════════════════════════════════════════
-   *  PRICE CHART — Bloomberg-style line/area with crosshair
+   *  PRICE CHART — Interactive Candlestick Chart
    * ═══════════════════════════════════════════════════════════════ */
 
   /** Active crosshair listener reference (for cleanup) */
@@ -24,7 +26,7 @@ const Charts = {
   _priceChartData: null,
 
   /**
-   * Draw an animated price chart on a canvas element.
+   * Draw an animated candlestick price chart on a canvas element.
    *
    * @param {string} canvasId   - Canvas element ID (e.g. 'price-chart')
    * @param {Array}  historyData - Array of {date, open, high, low, close}
@@ -73,10 +75,11 @@ const Charts = {
     const chartW = cssWidth - padding.left - padding.right;
     const chartH = cssHeight - padding.top - padding.bottom;
 
-    // ── Y-axis scale (close prices) ──
-    const closes = data.map(d => d.close);
-    const dataMin = Math.min(...closes);
-    const dataMax = Math.max(...closes);
+    // ── Y-axis scale (covering Highs and Lows) ──
+    const highs = data.map(d => d.high);
+    const lows = data.map(d => d.low);
+    const dataMin = Math.min(...lows);
+    const dataMax = Math.max(...highs);
     const yPad = (dataMax - dataMin) * 0.08 || 1;
     const yMin = dataMin - yPad;
     const yMax = dataMax + yPad;
@@ -84,15 +87,13 @@ const Charts = {
     const toX = (i) => padding.left + (i / Math.max(data.length - 1, 1)) * chartW;
     const toY = (val) => padding.top + (1 - (val - yMin) / (yMax - yMin)) * chartH;
 
-    // Determine color: gain or loss
+    // Determine colors
     const isGain = data[data.length - 1].close >= data[0].close;
     const lineColor = isGain ? '#00D4FF' : '#FF3366';
-    const lineColorRGB = isGain ? '0, 212, 255' : '255, 51, 102';
 
-    // ── Build bezier path points ──
     const points = data.map((d, i) => ({ x: toX(i), y: toY(d.close) }));
 
-    // ── Render function (called at each animation frame) ──
+    // ── Render function ──
     const renderFrame = (progress) => {
       ctx.clearRect(0, 0, cssWidth, cssHeight);
 
@@ -110,52 +111,32 @@ const Charts = {
       ctx.rect(0, 0, clipX, cssHeight);
       ctx.clip();
 
-      // — Price line (smooth bezier) —
-      ctx.beginPath();
-      ctx.moveTo(points[0].x, points[0].y);
-      for (let i = 1; i < points.length; i++) {
-        const prev = points[i - 1];
-        const curr = points[i];
-        const cpx = (prev.x + curr.x) / 2;
-        ctx.quadraticCurveTo(prev.x + (cpx - prev.x) * 0.8, prev.y, cpx, (prev.y + curr.y) / 2);
-        ctx.quadraticCurveTo(curr.x - (curr.x - cpx) * 0.8, curr.y, curr.x, curr.y);
-      }
-      ctx.strokeStyle = lineColor;
-      ctx.lineWidth = 2.5;
-      ctx.lineJoin = 'round';
-      ctx.lineCap = 'round';
-      ctx.stroke();
+      // — Candlestick Draw —
+      const candleWidth = Math.max(1.5, (chartW / data.length) * 0.7);
+      const visibleCount = Math.floor(progress * data.length);
+      for (let i = 0; i < visibleCount && i < data.length; i++) {
+        const d = data[i];
+        const x = toX(i);
+        const yOpen = toY(d.open);
+        const yClose = toY(d.close);
+        const yHigh = toY(d.high);
+        const yLow = toY(d.low);
 
-      // — Gradient fill below line —
-      const fillPath = new Path2D();
-      fillPath.moveTo(points[0].x, points[0].y);
-      for (let i = 1; i < points.length; i++) {
-        const prev = points[i - 1];
-        const curr = points[i];
-        const cpx = (prev.x + curr.x) / 2;
-        fillPath.quadraticCurveTo(prev.x + (cpx - prev.x) * 0.8, prev.y, cpx, (prev.y + curr.y) / 2);
-        fillPath.quadraticCurveTo(curr.x - (curr.x - cpx) * 0.8, curr.y, curr.x, curr.y);
-      }
-      fillPath.lineTo(points[points.length - 1].x, padding.top + chartH);
-      fillPath.lineTo(points[0].x, padding.top + chartH);
-      fillPath.closePath();
+        const color = d.close >= d.open ? '#00FF88' : '#FF3366';
 
-      const gradient = ctx.createLinearGradient(0, padding.top, 0, padding.top + chartH);
-      gradient.addColorStop(0, `rgba(${lineColorRGB}, 0.25)`);
-      gradient.addColorStop(0.6, `rgba(${lineColorRGB}, 0.06)`);
-      gradient.addColorStop(1, `rgba(${lineColorRGB}, 0)`);
-      ctx.fillStyle = gradient;
-      ctx.fill(fillPath);
+        // Wick line
+        ctx.beginPath();
+        ctx.moveTo(x, yHigh);
+        ctx.lineTo(x, yLow);
+        ctx.strokeStyle = color;
+        ctx.lineWidth = 1.2;
+        ctx.stroke();
 
-      // — Data point dots —
-      const visibleCount = Math.floor(progress * points.length);
-      for (let i = 0; i < visibleCount && i < points.length; i++) {
-        if (data.length <= 30 || i % Math.ceil(data.length / 30) === 0 || i === data.length - 1) {
-          ctx.beginPath();
-          ctx.arc(points[i].x, points[i].y, 2.5, 0, Math.PI * 2);
-          ctx.fillStyle = lineColor;
-          ctx.fill();
-        }
+        // Body rect
+        const bodyTop = Math.min(yOpen, yClose);
+        const bodyHeight = Math.max(1.5, Math.abs(yClose - yOpen));
+        ctx.fillStyle = color;
+        ctx.fillRect(x - candleWidth / 2, bodyTop, candleWidth, bodyHeight);
       }
 
       ctx.restore();
@@ -163,7 +144,7 @@ const Charts = {
 
     // ── Animation ──
     if (shouldAnimate) {
-      const duration = 1500; // ms
+      const duration = 1500;
       const startTime = performance.now();
 
       const step = (now) => {
@@ -177,7 +158,6 @@ const Charts = {
           this._priceChartAnimId = requestAnimationFrame(step);
         } else {
           this._priceChartAnimId = null;
-          // Attach crosshair after animation completes
           this._attachCrosshair(canvas, ctx, data, points, padding, chartW, chartH, yMin, yMax, lineColor, cssWidth, cssHeight);
         }
       };
@@ -193,69 +173,56 @@ const Charts = {
    * Draw subtle horizontal grid lines with right-aligned price labels.
    */
   _drawGrid(ctx, padding, chartW, chartH, yMin, yMax, cssWidth) {
-    const gridLines = 5;
-    ctx.save();
-    ctx.setLineDash([4, 4]);
-    ctx.lineWidth = 0.5;
+    const gridCount = 5;
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.03)';
+    ctx.lineWidth = 1;
 
-    for (let i = 0; i <= gridLines; i++) {
-      const ratio = i / gridLines;
-      const y = padding.top + ratio * chartH;
-      const value = yMax - ratio * (yMax - yMin);
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.35)';
+    ctx.font = '10px "SF Mono", "Fira Code", monospace';
+    ctx.textAlign = 'left';
 
-      // Grid line
+    for (let i = 0; i <= gridCount; i++) {
+      const val = yMax - (i / gridCount) * (yMax - yMin);
+      const y = padding.top + (i / gridCount) * chartH;
+
       ctx.beginPath();
       ctx.moveTo(padding.left, y);
       ctx.lineTo(cssWidth - padding.right, y);
-      ctx.strokeStyle = 'rgba(255, 255, 255, 0.06)';
       ctx.stroke();
 
-      // Price label
-      ctx.fillStyle = 'rgba(255, 255, 255, 0.35)';
-      ctx.font = '11px "Inter", "SF Mono", monospace';
-      ctx.textAlign = 'left';
-      ctx.fillText('$' + value.toFixed(2), cssWidth - padding.right + 8, y + 4);
+      // Draw price tag
+      ctx.fillText(val.toFixed(2), cssWidth - padding.right + 10, y + 3);
     }
-
-    ctx.setLineDash([]);
-    ctx.restore();
   },
 
   /**
-   * Draw X-axis date labels.
+   * Draw dynamic timeline dates along the bottom of the chart.
    */
   _drawXLabels(ctx, data, toX, cssHeight, padding) {
-    ctx.save();
     ctx.fillStyle = 'rgba(255, 255, 255, 0.3)';
     ctx.font = '10px "Inter", sans-serif';
     ctx.textAlign = 'center';
 
-    // Show ~6-8 labels max
-    const step = Math.max(1, Math.floor(data.length / 7));
+    const labelCount = Math.min(6, data.length);
+    const step = Math.ceil(data.length / labelCount);
+
     for (let i = 0; i < data.length; i += step) {
       const x = toX(i);
-      const dateStr = this._formatShortDate(data[i].date);
-      ctx.fillText(dateStr, x, cssHeight - padding.bottom + 20);
-    }
-    // Always show last date
-    if (data.length > 1) {
-      const lastX = toX(data.length - 1);
-      ctx.fillText(this._formatShortDate(data[data.length - 1].date), lastX, cssHeight - padding.bottom + 20);
+      ctx.fillText(this._formatShortDate(data[i].date), x, cssHeight - padding.bottom + 20);
     }
 
-    ctx.restore();
+    // Always draw final date
+    if (data.length > 0) {
+      const x = toX(data.length - 1);
+      ctx.fillText(this._formatShortDate(data[data.length - 1].date), x, cssHeight - padding.bottom + 20);
+    }
   },
 
   /**
-   * Attach interactive crosshair + tooltip on mousemove.
+   * Attach tooltip/crosshair mouse interactions.
    */
   _attachCrosshair(canvas, ctx, data, points, padding, chartW, chartH, yMin, yMax, lineColor, cssWidth, cssHeight) {
     const self = this;
-
-    const drawStatic = () => {
-      // Redraw chart without crosshair
-      self.drawPriceChart(canvas.id, self._priceChartData, { range: undefined, animate: false });
-    };
 
     this._priceChartMouseHandler = (e) => {
       const rect = canvas.getBoundingClientRect();
@@ -267,69 +234,53 @@ const Charts = {
       let minDist = Infinity;
       for (let i = 0; i < points.length; i++) {
         const d = Math.abs(points[i].x - mx);
-        if (d < minDist) { minDist = d; closest = i; }
+        if (d < minDist) {
+          minDist = d;
+          closest = i;
+        }
       }
 
-      if (minDist > 50) return; // too far
+      if (minDist > 50) return;
 
       const dpr = window.devicePixelRatio || 1;
-
-      // Full re-render at progress 1 (no animation)
       ctx.setTransform(1, 0, 0, 1, 0, 0);
       ctx.clearRect(0, 0, canvas.width, canvas.height);
       ctx.scale(dpr, dpr);
 
-      // Redraw grid
+      // Redraw grid & labels
       self._drawGrid(ctx, padding, chartW, chartH, yMin, yMax, cssWidth);
       self._drawXLabels(ctx, data, (i) => points[i] ? points[i].x : 0, cssHeight, padding);
 
-      // Determine colors
-      const isGain = data[data.length - 1].close >= data[0].close;
-      const lc = isGain ? '#00D4FF' : '#FF3366';
-      const lcRGB = isGain ? '0, 212, 255' : '255, 51, 102';
+      // Redraw Candlesticks
+      const candleWidth = Math.max(1.5, (chartW / data.length) * 0.7);
+      for (let i = 0; i < data.length; i++) {
+        const d = data[i];
+        const x = points[i].x;
+        const yOpen = padding.top + (1 - (d.open - yMin) / (yMax - yMin)) * chartH;
+        const yClose = padding.top + (1 - (d.close - yMin) / (yMax - yMin)) * chartH;
+        const yHigh = padding.top + (1 - (d.high - yMin) / (yMax - yMin)) * chartH;
+        const yLow = padding.top + (1 - (d.low - yMin) / (yMax - yMin)) * chartH;
 
-      // Redraw line
-      ctx.beginPath();
-      ctx.moveTo(points[0].x, points[0].y);
-      for (let i = 1; i < points.length; i++) {
-        const prev = points[i - 1];
-        const curr = points[i];
-        const cpx = (prev.x + curr.x) / 2;
-        ctx.quadraticCurveTo(prev.x + (cpx - prev.x) * 0.8, prev.y, cpx, (prev.y + curr.y) / 2);
-        ctx.quadraticCurveTo(curr.x - (curr.x - cpx) * 0.8, curr.y, curr.x, curr.y);
+        const color = d.close >= d.open ? '#00FF88' : '#FF3366';
+
+        ctx.beginPath();
+        ctx.moveTo(x, yHigh);
+        ctx.lineTo(x, yLow);
+        ctx.strokeStyle = color;
+        ctx.lineWidth = 1.2;
+        ctx.stroke();
+
+        const bodyTop = Math.min(yOpen, yClose);
+        const bodyHeight = Math.max(1.5, Math.abs(yClose - yOpen));
+        ctx.fillStyle = color;
+        ctx.fillRect(x - candleWidth / 2, bodyTop, candleWidth, bodyHeight);
       }
-      ctx.strokeStyle = lc;
-      ctx.lineWidth = 2.5;
-      ctx.lineJoin = 'round';
-      ctx.lineCap = 'round';
-      ctx.stroke();
 
-      // Gradient fill
-      const fillPath = new Path2D();
-      fillPath.moveTo(points[0].x, points[0].y);
-      for (let i = 1; i < points.length; i++) {
-        const prev = points[i - 1];
-        const curr = points[i];
-        const cpx = (prev.x + curr.x) / 2;
-        fillPath.quadraticCurveTo(prev.x + (cpx - prev.x) * 0.8, prev.y, cpx, (prev.y + curr.y) / 2);
-        fillPath.quadraticCurveTo(curr.x - (curr.x - cpx) * 0.8, curr.y, curr.x, curr.y);
-      }
-      fillPath.lineTo(points[points.length - 1].x, padding.top + chartH);
-      fillPath.lineTo(points[0].x, padding.top + chartH);
-      fillPath.closePath();
-      const gradient = ctx.createLinearGradient(0, padding.top, 0, padding.top + chartH);
-      gradient.addColorStop(0, `rgba(${lcRGB}, 0.25)`);
-      gradient.addColorStop(0.6, `rgba(${lcRGB}, 0.06)`);
-      gradient.addColorStop(1, `rgba(${lcRGB}, 0)`);
-      ctx.fillStyle = gradient;
-      ctx.fill(fillPath);
-
-      // ── Crosshair ──
+      // — Crosshair lines —
       const px = points[closest].x;
       const py = points[closest].y;
       const d = data[closest];
 
-      // Vertical dashed line
       ctx.save();
       ctx.setLineDash([4, 4]);
       ctx.beginPath();
@@ -338,34 +289,30 @@ const Charts = {
       ctx.strokeStyle = 'rgba(255, 255, 255, 0.3)';
       ctx.lineWidth = 1;
       ctx.stroke();
-      ctx.setLineDash([]);
 
-      // Horizontal dashed line
-      ctx.setLineDash([4, 4]);
       ctx.beginPath();
       ctx.moveTo(padding.left, py);
       ctx.lineTo(cssWidth - padding.right, py);
       ctx.strokeStyle = 'rgba(255, 255, 255, 0.15)';
       ctx.lineWidth = 1;
       ctx.stroke();
-      ctx.setLineDash([]);
       ctx.restore();
 
-      // Glowing circle at intersection
+      // Glowing dot
+      const isUp = d.close >= d.open;
+      const dotColor = isUp ? '#00FF88' : '#FF3366';
+      const dotRGB = isUp ? '0, 255, 136' : '255, 51, 102';
+
       ctx.beginPath();
       ctx.arc(px, py, 6, 0, Math.PI * 2);
-      ctx.fillStyle = `rgba(${lcRGB}, 0.3)`;
+      ctx.fillStyle = `rgba(${dotRGB}, 0.3)`;
       ctx.fill();
       ctx.beginPath();
       ctx.arc(px, py, 3.5, 0, Math.PI * 2);
-      ctx.fillStyle = lc;
-      ctx.fill();
-      ctx.beginPath();
-      ctx.arc(px, py, 1.5, 0, Math.PI * 2);
-      ctx.fillStyle = '#fff';
+      ctx.fillStyle = dotColor;
       ctx.fill();
 
-      // ── Tooltip box ──
+      // — Tooltip box —
       const tooltipW = 160;
       const tooltipH = 90;
       let tx = px + 15;
@@ -374,7 +321,6 @@ const Charts = {
       if (ty < 10) ty = 10;
       if (ty + tooltipH > cssHeight - 10) ty = cssHeight - tooltipH - 10;
 
-      // Background
       ctx.save();
       ctx.shadowColor = 'rgba(0, 0, 0, 0.5)';
       ctx.shadowBlur = 12;
@@ -386,7 +332,7 @@ const Charts = {
       ctx.stroke();
       ctx.shadowBlur = 0;
 
-      // Text
+      // Tooltip Text
       ctx.font = '10px "Inter", sans-serif';
       ctx.fillStyle = 'rgba(255, 255, 255, 0.5)';
       ctx.fillText(self._formatShortDate(d.date), tx + 12, ty + 18);
@@ -399,7 +345,6 @@ const Charts = {
       ctx.fillStyle = 'rgba(255, 255, 255, 0.45)';
       ctx.fillText(`O: $${d.open.toFixed(2)}  H: $${d.high.toFixed(2)}`, tx + 12, ty + 54);
       ctx.fillText(`L: $${d.low.toFixed(2)}   C: $${d.close.toFixed(2)}`, tx + 12, ty + 70);
-
       ctx.restore();
     };
 
@@ -410,55 +355,31 @@ const Charts = {
       ctx.clearRect(0, 0, canvas.width, canvas.height);
       ctx.scale(dpr, dpr);
 
-      const isGain = data[data.length - 1].close >= data[0].close;
-      const lc = isGain ? '#00D4FF' : '#FF3366';
-      const lcRGB = isGain ? '0, 212, 255' : '255, 51, 102';
-
       self._drawGrid(ctx, padding, chartW, chartH, yMin, yMax, cssWidth);
       self._drawXLabels(ctx, data, (i) => points[i] ? points[i].x : 0, cssHeight, padding);
 
-      ctx.beginPath();
-      ctx.moveTo(points[0].x, points[0].y);
-      for (let i = 1; i < points.length; i++) {
-        const prev = points[i - 1];
-        const curr = points[i];
-        const cpx = (prev.x + curr.x) / 2;
-        ctx.quadraticCurveTo(prev.x + (cpx - prev.x) * 0.8, prev.y, cpx, (prev.y + curr.y) / 2);
-        ctx.quadraticCurveTo(curr.x - (curr.x - cpx) * 0.8, curr.y, curr.x, curr.y);
-      }
-      ctx.strokeStyle = lc;
-      ctx.lineWidth = 2.5;
-      ctx.lineJoin = 'round';
-      ctx.lineCap = 'round';
-      ctx.stroke();
+      const candleWidth = Math.max(1.5, (chartW / data.length) * 0.7);
+      for (let i = 0; i < data.length; i++) {
+        const d = data[i];
+        const x = points[i].x;
+        const yOpen = padding.top + (1 - (d.open - yMin) / (yMax - yMin)) * chartH;
+        const yClose = padding.top + (1 - (d.close - yMin) / (yMax - yMin)) * chartH;
+        const yHigh = padding.top + (1 - (d.high - yMin) / (yMax - yMin)) * chartH;
+        const yLow = padding.top + (1 - (d.low - yMin) / (yMax - yMin)) * chartH;
 
-      const fillPath = new Path2D();
-      fillPath.moveTo(points[0].x, points[0].y);
-      for (let i = 1; i < points.length; i++) {
-        const prev = points[i - 1];
-        const curr = points[i];
-        const cpx = (prev.x + curr.x) / 2;
-        fillPath.quadraticCurveTo(prev.x + (cpx - prev.x) * 0.8, prev.y, cpx, (prev.y + curr.y) / 2);
-        fillPath.quadraticCurveTo(curr.x - (curr.x - cpx) * 0.8, curr.y, curr.x, curr.y);
-      }
-      fillPath.lineTo(points[points.length - 1].x, padding.top + chartH);
-      fillPath.lineTo(points[0].x, padding.top + chartH);
-      fillPath.closePath();
-      const gradient = ctx.createLinearGradient(0, padding.top, 0, padding.top + chartH);
-      gradient.addColorStop(0, `rgba(${lcRGB}, 0.25)`);
-      gradient.addColorStop(0.6, `rgba(${lcRGB}, 0.06)`);
-      gradient.addColorStop(1, `rgba(${lcRGB}, 0)`);
-      ctx.fillStyle = gradient;
-      ctx.fill(fillPath);
+        const color = d.close >= d.open ? '#00FF88' : '#FF3366';
 
-      // Dots
-      for (let i = 0; i < points.length; i++) {
-        if (data.length <= 30 || i % Math.ceil(data.length / 30) === 0 || i === data.length - 1) {
-          ctx.beginPath();
-          ctx.arc(points[i].x, points[i].y, 2.5, 0, Math.PI * 2);
-          ctx.fillStyle = lc;
-          ctx.fill();
-        }
+        ctx.beginPath();
+        ctx.moveTo(x, yHigh);
+        ctx.lineTo(x, yLow);
+        ctx.strokeStyle = color;
+        ctx.lineWidth = 1.2;
+        ctx.stroke();
+
+        const bodyTop = Math.min(yOpen, yClose);
+        const bodyHeight = Math.max(1.5, Math.abs(yClose - yOpen));
+        ctx.fillStyle = color;
+        ctx.fillRect(x - candleWidth / 2, bodyTop, candleWidth, bodyHeight);
       }
     };
 
@@ -466,9 +387,171 @@ const Charts = {
     canvas.addEventListener('mouseleave', this._priceChartMouseLeaveHandler);
   },
 
+
+  /* ═══════════════════════════════════════════════════════════════
+   *  FORECAST CHART — Chronos confidence interval cone
+   * ═══════════════════════════════════════════════════════════════ */
+
   /**
-   * Filter history data by range string.
+   * Draw a probabilistic forecast chart showing historical context
+   * and the Chronos confidence interval cone.
+   *
+   * @param {string} canvasId     - Canvas element ID
+   * @param {Array}  historyData  - Last few steps of historical candlesticks
+   * @param {Array}  forecastData - Chronos predicted steps
    */
+  drawForecastChart(canvasId, historyData, forecastData) {
+    const canvas = document.getElementById(canvasId);
+    if (!canvas || !forecastData || forecastData.length === 0) return;
+
+    const ctx = canvas.getContext('2d');
+    const dpr = window.devicePixelRatio || 1;
+    const container = canvas.parentElement;
+    const cssWidth = container ? container.clientWidth : canvas.clientWidth || 350;
+    const cssHeight = 160;
+
+    canvas.width = cssWidth * dpr;
+    canvas.height = cssHeight * dpr;
+    canvas.style.width = cssWidth + 'px';
+    canvas.style.height = cssHeight + 'px';
+    ctx.scale(dpr, dpr);
+
+    // Last 15 historical points for context
+    const histContext = (historyData || []).slice(-15);
+    const totalPoints = histContext.length + forecastData.length;
+
+    // Bounds for scaling
+    const histLows = histContext.map(d => d.low);
+    const histHighs = histContext.map(d => d.high);
+    const foreLows = forecastData.map(d => d.low_q10 || d.close_q10 || d.close_q50 || 0);
+    const foreHighs = forecastData.map(d => d.high_q90 || d.close_q90 || d.close_q50 || 0);
+
+    const allLows = [...histLows, ...foreLows].filter(v => v > 0);
+    const allHighs = [...histHighs, ...foreHighs].filter(v => v > 0);
+
+    const dataMin = Math.min(...allLows);
+    const dataMax = Math.max(...allHighs);
+    const yPad = (dataMax - dataMin) * 0.1 || 1;
+    const yMin = dataMin - yPad;
+    const yMax = dataMax + yPad;
+
+    const padding = { top: 15, right: 55, bottom: 20, left: 10 };
+    const chartW = cssWidth - padding.left - padding.right;
+    const chartH = cssHeight - padding.top - padding.bottom;
+
+    const toX = (i) => padding.left + (i / Math.max(totalPoints - 1, 1)) * chartW;
+    const toY = (val) => padding.top + (1 - (val - yMin) / (yMax - yMin)) * chartH;
+
+    ctx.clearRect(0, 0, cssWidth, cssHeight);
+
+    // Grid lines
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.03)';
+    ctx.lineWidth = 1;
+    for (let i = 0; i <= 3; i++) {
+      const yVal = yMin + (i / 3) * (yMax - yMin);
+      const y = toY(yVal);
+      ctx.beginPath();
+      ctx.moveTo(padding.left, y);
+      ctx.lineTo(cssWidth - padding.right, y);
+      ctx.stroke();
+
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.3)';
+      ctx.font = '9px monospace';
+      ctx.fillText('$' + yVal.toFixed(2), cssWidth - padding.right + 6, y + 3);
+    }
+
+    // ── 1. Draw Context History ──
+    const candleWidth = Math.max(2, (chartW / totalPoints) * 0.6);
+    histContext.forEach((d, i) => {
+      const x = toX(i);
+      const yOpen = toY(d.open);
+      const yClose = toY(d.close);
+      const yHigh = toY(d.high);
+      const yLow = toY(d.low);
+
+      const color = d.close >= d.open ? '#00FF88' : '#FF3366';
+
+      // Wick
+      ctx.beginPath();
+      ctx.moveTo(x, yHigh);
+      ctx.lineTo(x, yLow);
+      ctx.strokeStyle = color;
+      ctx.lineWidth = 1;
+      ctx.stroke();
+
+      // Body
+      const bodyTop = Math.min(yOpen, yClose);
+      const bodyHeight = Math.max(1, Math.abs(yClose - yOpen));
+      ctx.fillStyle = color;
+      ctx.fillRect(x - candleWidth / 2, bodyTop, candleWidth, bodyHeight);
+    });
+
+    // ── 2. Now line separator ──
+    const separatorX = toX(histContext.length - 0.5);
+    ctx.beginPath();
+    ctx.moveTo(separatorX, padding.top);
+    ctx.lineTo(separatorX, padding.top + chartH);
+    ctx.strokeStyle = 'rgba(0, 212, 255, 0.4)';
+    ctx.setLineDash([3, 3]);
+    ctx.lineWidth = 1;
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    ctx.fillStyle = '#00D4FF';
+    ctx.font = 'bold 8px sans-serif';
+    ctx.fillText('NOW', separatorX - 10, padding.top - 4);
+
+    // ── 3. Confidence Cone (q10 to q90 region) ──
+    ctx.beginPath();
+    // Top boundary (q90)
+    forecastData.forEach((d, i) => {
+      const idx = histContext.length + i;
+      const x = toX(idx);
+      const yQ90 = toY(d.close_q90 || d.close_q50);
+      if (i === 0) ctx.moveTo(x, yQ90);
+      else ctx.lineTo(x, yQ90);
+    });
+    // Bottom boundary (q10)
+    for (let i = forecastData.length - 1; i >= 0; i--) {
+      const d = forecastData[i];
+      const idx = histContext.length + i;
+      const x = toX(idx);
+      const yQ10 = toY(d.close_q10 || d.close_q50);
+      ctx.lineTo(x, yQ10);
+    }
+    ctx.closePath();
+    ctx.fillStyle = 'rgba(0, 212, 255, 0.08)';
+    ctx.fill();
+
+    // ── 4. Median Projections (Connected Line) ──
+    ctx.beginPath();
+    if (histContext.length > 0) {
+      const lastHist = histContext[histContext.length - 1];
+      ctx.moveTo(toX(histContext.length - 1), toY(lastHist.close));
+    }
+    forecastData.forEach((d, i) => {
+      const idx = histContext.length + i;
+      ctx.lineTo(toX(idx), toY(d.close_q50));
+    });
+    ctx.strokeStyle = '#00D4FF';
+    ctx.lineWidth = 1.5;
+    ctx.setLineDash([2, 2]);
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    // Median points
+    forecastData.forEach((d, i) => {
+      const idx = histContext.length + i;
+      const x = toX(idx);
+      const y = toY(d.close_q50);
+
+      ctx.beginPath();
+      ctx.arc(x, y, 2.5, 0, Math.PI * 2);
+      ctx.fillStyle = '#00D4FF';
+      ctx.fill();
+    });
+  },
+
   _filterByRange(data, range) {
     if (!data || data.length === 0) return [];
     const map = { '1W': 5, '1M': 22, '3M': 65, '1Y': 252, '5Y': data.length };
@@ -476,9 +559,6 @@ const Charts = {
     return data.slice(-Math.min(count, data.length));
   },
 
-  /**
-   * Format a date string to short display form (e.g. "Jan 15").
-   */
   _formatShortDate(dateStr) {
     try {
       const d = new Date(dateStr);
@@ -509,23 +589,21 @@ const Charts = {
     const container = document.getElementById(containerId);
     if (!container) return;
 
-    // Cleanup previous
     this.destroyHero();
 
     // Create canvas
     const canvas = document.createElement('canvas');
-    const dpr = window.devicePixelRatio || 1;
-    const cssW = container.clientWidth || 800;
-    const cssH = container.clientHeight || 300;
-
-    canvas.width = cssW * dpr;
-    canvas.height = cssH * dpr;
-    canvas.style.width = '100%';
-    canvas.style.height = '100%';
-    canvas.style.display = 'block';
-
-    container.innerHTML = '';
+    canvas.id = 'hero-candlesticks-canvas';
     container.appendChild(canvas);
+
+    const dpr = window.devicePixelRatio || 1;
+    const w = container.clientWidth || 800;
+    const h = container.clientHeight || 260;
+
+    canvas.width = w * dpr;
+    canvas.height = h * dpr;
+    canvas.style.width = w + 'px';
+    canvas.style.height = h + 'px';
 
     const ctx = canvas.getContext('2d');
     ctx.scale(dpr, dpr);
@@ -533,190 +611,152 @@ const Charts = {
     this._heroCanvas = canvas;
     this._heroCtx = ctx;
 
-    // Start the loop
-    this._runHeroCycle(ctx, cssW, cssH);
-  },
+    const generateCandles = () => {
+      const list = [];
+      const count = 30;
+      const gap = w / count;
 
-  /**
-   * Run a single hero cycle: generate candles, animate grow-in, hold, fade out, repeat.
-   */
-  _runHeroCycle(ctx, w, h) {
-    const candleCount = 30;
-    const candles = this._generateCandles(candleCount, w, h);
-    const staggerDelay = 30;   // ms between each candle start
-    const growDuration = 800;  // ms for each candle to grow
-    const holdDuration = 2500; // ms to hold at full
-    const fadeDuration = 600;  // ms to fade out
-    const totalGrowTime = staggerDelay * (candleCount - 1) + growDuration;
+      let lastClose = h * 0.4 + Math.random() * h * 0.2;
 
-    let startTime = null;
-    let phase = 'grow'; // 'grow' | 'hold' | 'fade'
-    let phaseStart = null;
+      for (let i = 0; i < count; i++) {
+        const isUp = Math.random() > 0.4;
+        const change = (Math.random() - 0.45) * h * 0.2;
+        const open = lastClose;
+        const close = open - change;
 
-    const animate = (now) => {
-      if (!startTime) { startTime = now; phaseStart = now; }
+        const maxVal = Math.max(open, close);
+        const minVal = Math.min(open, close);
+        const high = maxVal + Math.random() * h * 0.08;
+        const low = minVal - Math.random() * h * 0.08;
 
-      ctx.clearRect(0, 0, w, h);
+        lastClose = close;
 
-      const phaseElapsed = now - phaseStart;
+        list.push({
+          x: i * gap + gap / 2,
+          open,
+          close,
+          high,
+          low,
+          isUp,
+          width: gap * 0.55
+        });
+      }
+      return list;
+    };
 
-      if (phase === 'grow') {
-        // Draw each candle with staggered growth
+    const loop = () => {
+      const candles = generateCandles();
+      const duration = 1200; // ms to grow
+      const startTime = performance.now();
+
+      const animateIn = (now) => {
+        const elapsed = now - startTime;
+        const t = Math.min(elapsed / duration, 1);
+        const progress = this.easeOutCubic(t);
+
+        ctx.clearRect(0, 0, w, h);
+
         for (let i = 0; i < candles.length; i++) {
-          const candleStart = i * staggerDelay;
-          const elapsed = (now - startTime) - candleStart;
-          const t = Math.max(0, Math.min(1, elapsed / growDuration));
-          const progress = this.easeOutCubic(t);
           this._drawHeroCandle(ctx, candles[i], progress, 1, h);
         }
 
-        if (phaseElapsed >= totalGrowTime) {
-          phase = 'hold';
-          phaseStart = now;
-        }
-      } else if (phase === 'hold') {
-        // Draw all candles fully, add subtle float
-        for (let i = 0; i < candles.length; i++) {
-          const floatOffset = Math.sin(now * 0.001 + i * 0.5) * 2;
-          this._drawHeroCandle(ctx, candles[i], 1, 1, h, floatOffset);
-        }
+        if (t < 1) {
+          this._heroAnimId = requestAnimationFrame(animateIn);
+        } else {
+          // Hold phase (3 seconds)
+          let floatOffset = 0;
+          let floatDir = 1;
 
-        if (phaseElapsed >= holdDuration) {
-          phase = 'fade';
-          phaseStart = now;
-        }
-      } else if (phase === 'fade') {
-        const fadeProgress = Math.min(1, phaseElapsed / fadeDuration);
-        const alpha = 1 - this.easeOutCubic(fadeProgress);
+          const float = () => {
+            floatOffset += 0.04 * floatDir;
+            if (Math.abs(floatOffset) > 2) floatDir *= -1;
 
-        for (let i = 0; i < candles.length; i++) {
-          const floatOffset = Math.sin(now * 0.001 + i * 0.5) * 2;
-          this._drawHeroCandle(ctx, candles[i], 1, alpha, h, floatOffset);
-        }
+            ctx.clearRect(0, 0, w, h);
+            for (let i = 0; i < candles.length; i++) {
+              this._drawHeroCandle(ctx, candles[i], 1, 1, h, floatOffset);
+            }
+            self._heroAnimId = requestAnimationFrame(float);
+          };
 
-        if (fadeProgress >= 1) {
-          // Restart cycle with new data
-          this._heroAnimId = null;
+          const self = this;
+          this._heroAnimId = requestAnimationFrame(float);
+
           this._heroCycleTimeout = setTimeout(() => {
-            this._runHeroCycle(ctx, w, h);
-          }, 200);
-          return;
-        }
-      }
+            cancelAnimationFrame(this._heroAnimId);
 
-      this._heroAnimId = requestAnimationFrame(animate);
+            // Fade out phase
+            const fadeStart = performance.now();
+            const fadeDur = 800;
+
+            const animateOut = (nowOut) => {
+              const elapsedOut = nowOut - fadeStart;
+              const tOut = Math.min(elapsedOut / fadeDur, 1);
+              const alpha = 1 - tOut;
+
+              ctx.clearRect(0, 0, w, h);
+              for (let i = 0; i < candles.length; i++) {
+                this._drawHeroCandle(ctx, candles[i], 1, alpha, h, floatOffset);
+              }
+
+              if (tOut < 1) {
+                this._heroAnimId = requestAnimationFrame(animateOut);
+              } else {
+                generateNext();
+              }
+            };
+            this._heroAnimId = requestAnimationFrame(animateOut);
+          }, 3200);
+        }
+      };
+
+      this._heroAnimId = requestAnimationFrame(animateIn);
     };
 
-    this._heroAnimId = requestAnimationFrame(animate);
+    const generateNext = () => {
+      this._heroCycleTimeout = setTimeout(loop, 400);
+    };
+
+    loop();
   },
 
-  /**
-   * Generate random candlestick data for the hero animation.
-   */
-  _generateCandles(count, width, height) {
-    const candles = [];
-    const candleWidth = (width / count) * 0.6;
-    const gap = (width / count) * 0.4;
-    const margin = 30;
-
-    let price = 50 + Math.random() * 50; // starting price
-
-    for (let i = 0; i < count; i++) {
-      // Random walk
-      price += (Math.random() - 0.48) * 8;
-      price = Math.max(20, Math.min(100, price));
-
-      const open = price + (Math.random() - 0.5) * 10;
-      const close = price + (Math.random() - 0.5) * 10;
-      const high = Math.max(open, close) + Math.random() * 6;
-      const low = Math.min(open, close) - Math.random() * 6;
-
-      const isGreen = close >= open;
-      const x = i * (candleWidth + gap) + gap / 2;
-
-      // Map prices to pixel Y (inverted — higher price = lower Y)
-      const priceRange = 120; // max range
-      const toY = (val) => margin + ((100 - val) / priceRange) * (height - margin * 2);
-
-      candles.push({
-        x,
-        width: candleWidth,
-        openY: toY(open),
-        closeY: toY(close),
-        highY: toY(high),
-        lowY: toY(low),
-        isGreen,
-        bodyTop: toY(Math.max(open, close)),
-        bodyBottom: toY(Math.min(open, close)),
-      });
-    }
-
-    return candles;
-  },
-
-  /**
-   * Draw a single hero candle with growth progress, opacity, and optional float offset.
-   */
   _drawHeroCandle(ctx, c, progress, alpha, canvasH, floatOffset = 0) {
-    if (alpha <= 0 || progress <= 0) return;
+    const yOpen = c.open + floatOffset;
+    const yClose = c.close + floatOffset;
+    const yHigh = c.high + floatOffset;
+    const yLow = c.low + floatOffset;
+
+    const bodyH = Math.abs(yClose - yOpen);
+    const bodyTop = Math.min(yOpen, yClose);
+
+    const color = c.isUp ? '#00e5ff' : '#ff3366';
+    const shadowColor = c.isUp ? 'rgba(0, 229, 255, 0.4)' : 'rgba(255, 51, 102, 0.4)';
 
     ctx.save();
     ctx.globalAlpha = alpha;
 
-    const bodyH = Math.abs(c.bodyBottom - c.bodyTop);
-    const wickTop = c.highY;
-    const wickBot = c.lowY;
-
-    // Animate from bottom: scale height by progress
-    const baseY = canvasH - 20; // baseline
-    const fullBodyTop = c.bodyTop + floatOffset;
-    const fullBodyBot = c.bodyBottom + floatOffset;
-    const fullWickTop = wickTop + floatOffset;
-    const fullWickBot = wickBot + floatOffset;
-
-    // Interpolate Y positions from baseY upward
-    const animBodyTop = baseY + (fullBodyTop - baseY) * progress;
-    const animBodyBot = baseY + (fullBodyBot - baseY) * progress;
-    const animWickTop = baseY + (fullWickTop - baseY) * progress;
-    const animWickBot = baseY + (fullWickBot - baseY) * progress;
-
-    const color = c.isGreen ? '#00FF88' : '#FF3366';
-    const colorRGB = c.isGreen ? '0, 255, 136' : '255, 51, 102';
-
     // Glow shadow
-    ctx.shadowColor = color;
-    ctx.shadowBlur = 12;
+    ctx.shadowBlur = 8;
+    ctx.shadowColor = shadowColor;
 
-    // Wick line
-    const wickX = c.x + c.width / 2;
+    // Wick
     ctx.beginPath();
-    ctx.moveTo(wickX, animWickTop);
-    ctx.lineTo(wickX, animWickBot);
-    ctx.strokeStyle = `rgba(${colorRGB}, ${0.6 * alpha})`;
-    ctx.lineWidth = 1.5;
+    ctx.moveTo(c.x, bodyTop - (bodyTop - yHigh) * progress);
+    ctx.lineTo(c.x, bodyTop + bodyH + (yLow - (bodyTop + bodyH)) * progress);
+    ctx.strokeStyle = color;
+    ctx.lineWidth = 1;
     ctx.stroke();
 
-    // Candle body (rounded rect)
-    const bodyYStart = Math.min(animBodyTop, animBodyBot);
-    const bodyYHeight = Math.max(2, Math.abs(animBodyBot - animBodyTop));
+    // Body
+    const currentH = bodyH * progress;
+    const currentTop = c.isUp
+      ? (yOpen - currentH)
+      : yOpen;
 
-    ctx.shadowBlur = 18;
-    this.roundRect(ctx, c.x, bodyYStart, c.width, bodyYHeight, 2);
-
-    // Gradient fill for body
-    const bodyGrad = ctx.createLinearGradient(c.x, bodyYStart, c.x, bodyYStart + bodyYHeight);
-    bodyGrad.addColorStop(0, `rgba(${colorRGB}, ${0.9 * alpha})`);
-    bodyGrad.addColorStop(1, `rgba(${colorRGB}, ${0.5 * alpha})`);
-    ctx.fillStyle = bodyGrad;
-    ctx.fill();
-
-    ctx.shadowBlur = 0;
+    ctx.fillStyle = color;
+    ctx.fillRect(c.x - c.width / 2, currentTop, c.width, Math.max(1, currentH));
     ctx.restore();
   },
 
-  /**
-   * Destroy the hero candlestick animation and clean up.
-   */
   destroyHero() {
     if (this._heroAnimId) {
       cancelAnimationFrame(this._heroAnimId);
@@ -726,63 +766,38 @@ const Charts = {
       clearTimeout(this._heroCycleTimeout);
       this._heroCycleTimeout = null;
     }
+    if (this._heroCanvas && this._heroCanvas.parentNode) {
+      this._heroCanvas.parentNode.removeChild(this._heroCanvas);
+      this._heroCanvas = null;
+    }
   },
 
-
-  /* ═══════════════════════════════════════════════════════════════
-   *  UTILITY HELPERS
-   * ═══════════════════════════════════════════════════════════════ */
-
-  /**
-   * Cubic ease-out: decelerating to zero velocity.
-   * @param {number} t - Progress 0..1
-   * @returns {number} Eased value 0..1
-   */
-  easeOutCubic(t) {
-    return 1 - Math.pow(1 - t, 3);
-  },
-
-  /**
-   * Draw a rounded rectangle path (and begin path).
-   * @param {CanvasRenderingContext2D} ctx
-   * @param {number} x
-   * @param {number} y
-   * @param {number} w
-   * @param {number} h
-   * @param {number} r - Corner radius
-   */
-  roundRect(ctx, x, y, w, h, r) {
-    if (w < 0) { x += w; w = Math.abs(w); }
-    if (h < 0) { y += h; h = Math.abs(h); }
-    r = Math.min(r, w / 2, h / 2);
-
-    ctx.beginPath();
-    ctx.moveTo(x + r, y);
-    ctx.lineTo(x + w - r, y);
-    ctx.arcTo(x + w, y, x + w, y + r, r);
-    ctx.lineTo(x + w, y + h - r);
-    ctx.arcTo(x + w, y + h, x + w - r, y + h, r);
-    ctx.lineTo(x + r, y + h);
-    ctx.arcTo(x, y + h, x, y + h - r, r);
-    ctx.lineTo(x, y + r);
-    ctx.arcTo(x, y, x + r, y, r);
-    ctx.closePath();
-  },
-
-  /**
-   * Cleanup all chart resources.
-   */
   destroy() {
+    this.destroyHero();
     if (this._priceChartAnimId) {
       cancelAnimationFrame(this._priceChartAnimId);
       this._priceChartAnimId = null;
     }
-    this.destroyHero();
+  },
 
-    const canvas = document.getElementById('price-chart');
-    if (canvas && this._priceChartMouseHandler) {
-      canvas.removeEventListener('mousemove', this._priceChartMouseHandler);
-      canvas.removeEventListener('mouseleave', this._priceChartMouseLeaveHandler);
+  easeOutCubic(t) {
+    return 1 - Math.pow(1 - t, 3);
+  },
+
+  roundRect(ctx, x, y, width, height, radius) {
+    if (typeof radius === 'number') {
+      radius = {tl: radius, tr: radius, br: radius, bl: radius};
     }
+    ctx.beginPath();
+    ctx.moveTo(x + radius.tl, y);
+    ctx.lineTo(x + width - radius.tr, y);
+    ctx.quadraticCurveTo(x + width, y, x + width, y + radius.tr);
+    ctx.lineTo(x + width, y + height - radius.br);
+    ctx.quadraticCurveTo(x + width, y + height, x + width - radius.br, y + height);
+    ctx.lineTo(x + radius.bl, y + height);
+    ctx.quadraticCurveTo(x, y + height, x, y + height - radius.bl);
+    ctx.lineTo(x, y + radius.tl);
+    ctx.quadraticCurveTo(x, y, x + radius.tl, y);
+    ctx.closePath();
   }
 };

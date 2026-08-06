@@ -14,6 +14,8 @@
 const Dashboard = {
   currentTicker: null,
   currentStockData: null,
+  currentFeatures: null,
+  candlestickCache: {}, // Local memory cache: horizon -> history array
   heroAnimation: null,
 
   /* ═══════════════════════════════════════════════════════════════
@@ -37,9 +39,7 @@ const Dashboard = {
       searchInput.addEventListener('keydown', (e) => {
         if (e.key === 'Enter') {
           const query = searchInput.value.trim().toUpperCase();
-          if (typeof MOCK_DATA !== 'undefined' && MOCK_DATA[query]) {
-            this.search(query);
-          } else if (query.length > 0) {
+          if (query.length > 0) {
             this.search(query);
           }
         }
@@ -103,18 +103,17 @@ const Dashboard = {
     }
 
     const upperQuery = query.toUpperCase();
+    const supportedTickers = [
+      "AAPL", "MSFT", "GOOGL", "META", "AMZN", "NVDA", "AMD", "INTC", "QCOM", "AVGO",
+      "AMAT", "MU", "ARM", "CRM", "ORCL", "NOW", "SNOW", "WDAY", "ADBE", "CRWD",
+      "PANW", "FTNT", "ZS", "PLTR", "AI", "SOUN", "PATH", "CSCO", "IBM", "HPQ", "DELL"
+    ];
 
-    // Get all available tickers from MOCK_DATA
-    let matches = [];
-    if (typeof MOCK_DATA !== 'undefined') {
-      matches = Object.keys(MOCK_DATA).filter(ticker => {
-        const data = MOCK_DATA[ticker];
-        return (
-          ticker.includes(upperQuery) ||
-          (data.company && data.company.toUpperCase().includes(upperQuery))
-        );
-      }).slice(0, 8); // Max 8 suggestions
-    }
+    // Get matches
+    const matches = supportedTickers.filter(ticker => {
+      const companyName = this._getCompanyName(ticker).toUpperCase();
+      return ticker.includes(upperQuery) || companyName.includes(upperQuery);
+    }).slice(0, 8); // Max 8 suggestions
 
     if (matches.length === 0) {
       suggestionsEl.innerHTML = `
@@ -131,9 +130,7 @@ const Dashboard = {
     }
 
     suggestionsEl.innerHTML = matches.map(ticker => {
-      const data = MOCK_DATA[ticker];
-      const changeClass = data.change >= 0 ? 'up' : 'down';
-      const changeSign = data.change >= 0 ? '+' : '';
+      const company = this._getCompanyName(ticker);
       return `
         <div class="suggestion-item" data-ticker="${ticker}" style="
           padding: 12px 18px;
@@ -155,20 +152,7 @@ const Dashboard = {
             <span style="
               color: rgba(255,255,255,0.5);
               font-size: 12px;
-            ">${data.company || ''}</span>
-          </div>
-          <div style="text-align: right;">
-            <span style="
-              color: #fff;
-              font-weight: 600;
-              font-size: 13px;
-              font-family: 'SF Mono', 'Fira Code', monospace;
-            ">${formatCurrency(data.price)}</span>
-            <span class="${changeClass}" style="
-              font-size: 11px;
-              margin-left: 6px;
-              color: ${data.change >= 0 ? '#00FF88' : '#FF3366'};
-            ">${changeSign}${data.changePercent.toFixed(2)}%</span>
+            ">${company}</span>
           </div>
         </div>
       `;
@@ -176,14 +160,13 @@ const Dashboard = {
 
     suggestionsEl.style.display = 'block';
 
-    // Attach click handlers to each suggestion
+    // Attach click handlers to suggestions
     suggestionsEl.querySelectorAll('.suggestion-item[data-ticker]').forEach(item => {
       item.addEventListener('click', () => {
         const ticker = item.getAttribute('data-ticker');
         this.search(ticker);
       });
 
-      // Hover effect
       item.addEventListener('mouseenter', () => {
         item.style.background = 'rgba(0, 212, 255, 0.08)';
       });
@@ -224,53 +207,99 @@ const Dashboard = {
     // Show loading overlay
     this.showLoading(true);
 
-    let data = null;
-
     try {
       if (typeof DEMO_MODE !== 'undefined' && DEMO_MODE) {
-        // Simulated delay for premium feel
         await this._delay(600);
 
         if (typeof MOCK_DATA !== 'undefined' && MOCK_DATA[ticker]) {
-          data = MOCK_DATA[ticker];
+          const data = MOCK_DATA[ticker];
+          this.currentTicker = ticker;
+          this.currentStockData = data;
+          this.hideWelcome();
+          this.renderStockData(data);
+          this.renderChart(data, '3M');
+          this.renderPrediction(data.prediction, null);
+          this.renderNews(data.news);
+          this.renderFeatures(null);
         } else {
-          showToast(`Ticker "${ticker}" not found. Try AAPL, GOOGL, MSFT, TSLA, AMZN, or NVDA.`, 'error');
-          this.showLoading(false);
-          return;
+          showToast(`Ticker "${ticker}" not found in demo data.`, 'error');
         }
       } else {
-        // Real API fetch
-        try {
-          data = await apiFetch(`/stock/${ticker}`);
-        } catch (err) {
-          showToast(`Failed to fetch data for "${ticker}": ${err.message}`, 'error');
+        // Real API parallel fetches with Promise.allSettled
+        const endpoints = [
+          apiFetch(`/candlesticks/${ticker}/1day`),
+          apiFetch(`/news/${ticker}`),
+          apiFetch(`/predict/${ticker}`),
+          apiFetch(`/forecast/${ticker}`),
+          apiFetch(`/features/${ticker}`)
+        ];
+
+        const [candlesRes, newsRes, predictRes, forecastRes, featuresRes] = await Promise.allSettled(endpoints);
+
+        if (candlesRes.status === 'rejected') {
+          showToast(`Failed to load stock data for "${ticker}".`, 'error');
           this.showLoading(false);
           return;
         }
+
+        const history = candlesRes.value;
+        if (!history || history.length === 0) {
+          showToast(`No historical data found for "${ticker}".`, 'error');
+          this.showLoading(false);
+          return;
+        }
+
+        // Cache historical horizons
+        this.candlestickCache = {
+          '1day': history
+        };
+
+        const latest = history[history.length - 1];
+        const yesterday = history.length >= 2 ? history[history.length - 2] : latest;
+
+        // Construct standard stock object
+        const stockData = {
+          ticker: ticker,
+          company: this._getCompanyName(ticker),
+          exchange: 'NASDAQ',
+          price: latest.close,
+          open: latest.open,
+          high: latest.high,
+          low: latest.low,
+          volume: latest.volume,
+          change: latest.close - yesterday.close,
+          changePercent: ((latest.close - yesterday.close) / yesterday.close) * 100,
+          history: history,
+          peRatio: featuresRes.status === 'fulfilled' && featuresRes.value.PE_ratio != null ? featuresRes.value.PE_ratio : null,
+          marketCap: featuresRes.status === 'fulfilled' && featuresRes.value.market_cap != null ? featuresRes.value.market_cap : null,
+        };
+
+        this.currentTicker = ticker;
+        this.currentStockData = stockData;
+        this.currentFeatures = featuresRes.status === 'fulfilled' ? featuresRes.value : null;
+
+        // Transition: welcome page -> main board
+        this.hideWelcome();
+
+        // Render stock header, metrics, and chart
+        this.renderStockData(stockData);
+        this.renderChart(stockData, '3M');
+
+        // Render AI predictions (XGBoost + Chronos)
+        const xgboostPred = predictRes.status === 'fulfilled' ? predictRes.value : null;
+        const chronosPred = forecastRes.status === 'fulfilled' ? forecastRes.value : null;
+        this.renderPrediction(xgboostPred, chronosPred);
+
+        // Render Deep NLP & Feature Matrix
+        this.renderFeatures(this.currentFeatures);
+
+        // Render News Feed
+        const news = newsRes.status === 'fulfilled' ? newsRes.value : [];
+        this.renderNews(news);
       }
-
-      if (!data) {
-        showToast(`No data available for "${ticker}".`, 'error');
-        this.showLoading(false);
-        return;
-      }
-
-      // Store current data
-      this.currentTicker = ticker;
-      this.currentStockData = data;
-
-      // Transition: hide welcome → show stock data
-      this.hideWelcome();
-
-      // Render all dashboard sections
-      this.renderStockData(data);
-      this.renderChart(data, '3M');
-      this.renderPrediction(data.prediction);
-      this.renderNews(data.news);
-
     } catch (err) {
       console.error('[Dashboard] Search error:', err);
-      showToast('An unexpected error occurred.', 'error');
+      showToast('An unexpected error occurred during search.', 'error');
     }
 
     // Hide loading
@@ -287,7 +316,6 @@ const Dashboard = {
    * @param {Object} data - Stock data object
    */
   renderStockData(data) {
-    // ── Company info ──
     const nameEl = document.getElementById('company-name');
     const tickerEl = document.getElementById('company-ticker');
     const exchangeEl = document.getElementById('company-exchange');
@@ -296,13 +324,11 @@ const Dashboard = {
     if (tickerEl) tickerEl.textContent = data.ticker || this.currentTicker;
     if (exchangeEl) exchangeEl.textContent = data.exchange || 'NASDAQ';
 
-    // ── Price with counter animation ──
     const priceEl = document.getElementById('current-price');
     if (priceEl) {
       animateValue(priceEl, 0, data.price, 1200, formatCurrency);
     }
 
-    // ── Price change indicator ──
     const changeEl = document.getElementById('price-change');
     if (changeEl) {
       const isUp = data.change >= 0;
@@ -315,43 +341,36 @@ const Dashboard = {
         ${sign}${formatCurrency(Math.abs(data.change))} (${sign}${data.changePercent.toFixed(2)}%)
       `;
 
-      // Add pulse glow effect
       changeEl.style.animation = 'none';
-      // Force reflow
-      void changeEl.offsetHeight;
+      void changeEl.offsetHeight; // Force reflow
       changeEl.style.animation = 'pulseFade 2s ease-in-out 3';
     }
 
-    // ── Metrics with staggered animations ──
     const metrics = [
       { id: 'metric-open-val', value: data.open, formatter: formatCurrency },
       { id: 'metric-high-val', value: data.high, formatter: formatCurrency },
       { id: 'metric-low-val', value: data.low, formatter: formatCurrency },
       { id: 'metric-volume-val', value: data.volume, formatter: formatVolume },
       { id: 'metric-mktcap-val', value: data.marketCap, formatter: formatMarketCap },
-      { id: 'metric-pe-val', value: data.peRatio, formatter: (v) => formatNumber(v, 1) },
+      { id: 'metric-pe-val', value: data.peRatio, formatter: (v) => formatNumber(v) },
     ];
 
     metrics.forEach((m, i) => {
       const el = document.getElementById(m.id);
       if (!el) return;
 
-      // Reset animation
       const card = el.closest('.metric-card') || el.parentElement;
       if (card) {
         card.style.opacity = '0';
         card.style.transform = 'translateY(15px)';
       }
 
-      // Staggered reveal
       setTimeout(() => {
         if (card) {
           card.style.transition = 'opacity 0.5s ease, transform 0.5s ease';
           card.style.opacity = '1';
           card.style.transform = 'translateY(0)';
         }
-
-        // Counter animation
         animateValue(el, 0, m.value, 1000, m.formatter);
       }, 100 + i * 80);
     });
@@ -364,18 +383,16 @@ const Dashboard = {
 
   /**
    * Render the price chart and update active range button.
-   * @param {Object} data  - Stock data object (needs .history array)
-   * @param {string} range - Time range: '1W'|'1M'|'3M'|'1Y'|'5Y'
+   * @param {Object} data  - Stock data object
+   * @param {string} range - Time range
    */
   renderChart(data, range = '3M') {
     if (!data || !data.history || data.history.length === 0) return;
 
-    // Update active button
     document.querySelectorAll('.chart-btn[data-range]').forEach(btn => {
       btn.classList.toggle('active', btn.getAttribute('data-range') === range);
     });
 
-    // Draw chart
     Charts.drawPriceChart('price-chart', data.history, { range, animate: true });
   },
 
@@ -386,257 +403,398 @@ const Dashboard = {
 
   /**
    * Render the AI prediction section with animated elements.
-   * @param {Object} prediction - { direction, confidence, summary, targets, factors }
+   * @param {Object} xgboostPred - XGBoost predictions object
+   * @param {Object} chronosPred - Chronos predictions object
    */
-  renderPrediction(prediction) {
+  renderPrediction(xgboostPred, chronosPred) {
     const container = document.getElementById('ai-prediction');
-    if (!container || !prediction) {
-      if (container) container.innerHTML = '<p style="color:rgba(255,255,255,0.4); text-align:center;">No prediction available.</p>';
+    if (!container) return;
+
+    if (!xgboostPred) {
+      container.innerHTML = '<p style="color:rgba(255,255,255,0.4); text-align:center;">No prediction loaded.</p>';
       return;
     }
 
-    const dir = (prediction.direction || 'neutral').toUpperCase();
-    const confidence = prediction.confidence || 0;
+    const prob1d = xgboostPred.outperform_market_1d_prob || 0.5;
+    const prob5d = xgboostPred.outperform_market_5d_prob || 0.5;
+    const prob2pct = xgboostPred.abnormal_return_gt_2pct_prob || 0.5;
 
-    // Direction colors & icons
-    let dirColor, dirBg, dirArrow, dirBounce;
-    if (dir === 'BULLISH') {
+    const avgProb = (prob1d + prob5d) / 2;
+    let dir = 'NEUTRAL';
+    let dirColor = '#FFD700';
+    let dirBg = 'rgba(255, 215, 0, 0.1)';
+    let dirArrow = '◆';
+    let dirBounce = 'pulse';
+
+    if (avgProb > 0.6) {
+      dir = 'BULLISH';
       dirColor = '#00FF88';
       dirBg = 'rgba(0, 255, 136, 0.1)';
       dirArrow = '▲';
       dirBounce = 'bounceUp';
-    } else if (dir === 'BEARISH') {
+    } else if (avgProb < 0.4) {
+      dir = 'BEARISH';
       dirColor = '#FF3366';
       dirBg = 'rgba(255, 51, 102, 0.1)';
       dirArrow = '▼';
       dirBounce = 'bounceDown';
-    } else {
-      dirColor = '#FFD700';
-      dirBg = 'rgba(255, 215, 0, 0.1)';
-      dirArrow = '◆';
-      dirBounce = 'pulse';
     }
 
-    // Confidence gradient color
-    const confColor = confidence > 70 ? '#00FF88' : confidence > 40 ? '#FFD700' : '#FF3366';
+    const confColor = avgProb > 0.6 ? '#00FF88' : avgProb > 0.4 ? '#FFD700' : '#FF3366';
 
-    // ── Build HTML ──
     let html = '';
 
-    // 1. Direction badge
+    // 1. Overall Trend Badge
     html += `
-      <div class="prediction-section fade-in-up" style="animation-delay: 0s;">
-        <div style="
-          display: inline-flex;
-          align-items: center;
-          gap: 10px;
-          padding: 10px 22px;
-          background: ${dirBg};
-          border: 1px solid ${dirColor}33;
-          border-radius: 30px;
-          margin-bottom: 16px;
-        ">
-          <span class="direction-arrow" style="
-            color: ${dirColor};
-            font-size: 18px;
-            animation: ${dirBounce} 1.5s ease-in-out infinite;
-          ">${dirArrow}</span>
-          <span style="
-            color: ${dirColor};
-            font-weight: 800;
-            font-size: 16px;
-            letter-spacing: 2px;
-          ">${dir}</span>
-        </div>
-      </div>
-    `;
-
-    // 2. Confidence meter
-    html += `
-      <div class="prediction-section fade-in-up" style="animation-delay: 0.1s;">
-        <div class="confidence-label" style="
-          color: rgba(255,255,255,0.6);
-          font-size: 13px;
-          margin-bottom: 8px;
-          display: flex;
-          justify-content: space-between;
-          align-items: center;
-        ">
-          <span>AI Confidence</span>
-          <span style="
-            color: ${confColor};
-            font-weight: 700;
-            font-size: 16px;
-            font-family: 'SF Mono', 'Fira Code', monospace;
-          " id="confidence-value">${confidence}%</span>
-        </div>
-        <div class="confidence-meter" style="
-          width: 100%;
-          height: 6px;
-          background: rgba(255,255,255,0.06);
-          border-radius: 3px;
-          overflow: hidden;
-          margin-bottom: 20px;
-        ">
-          <div class="confidence-fill" id="confidence-fill" style="
-            width: 0%;
-            height: 100%;
-            border-radius: 3px;
-            background: linear-gradient(90deg, #FF6B00, ${confColor});
-            transition: width 1.2s cubic-bezier(0.25, 0.46, 0.45, 0.94);
-          "></div>
-        </div>
-      </div>
-    `;
-
-    // 3. Summary
-    if (prediction.summary) {
-      html += `
-        <div class="prediction-section fade-in-up" style="animation-delay: 0.2s;">
-          <p style="
-            color: rgba(255,255,255,0.7);
-            font-size: 14px;
-            line-height: 1.7;
-            margin-bottom: 24px;
-            padding: 14px 18px;
-            background: rgba(255,255,255,0.02);
-            border-left: 3px solid ${dirColor}55;
-            border-radius: 0 8px 8px 0;
-          ">${prediction.summary}</p>
-        </div>
-      `;
-    }
-
-    // 4. Price targets
-    if (prediction.targets) {
-      const targets = [
-        { label: 'Short Term', value: prediction.targets.short_term, icon: '⚡' },
-        { label: 'Medium Term', value: prediction.targets.medium_term, icon: '📊' },
-        { label: 'Long Term', value: prediction.targets.long_term, icon: '🎯' },
-      ];
-
-      html += `
-        <div class="prediction-section fade-in-up" style="animation-delay: 0.3s;">
-          <h4 style="
-            color: rgba(255,255,255,0.5);
-            font-size: 12px;
-            text-transform: uppercase;
-            letter-spacing: 1.5px;
-            margin-bottom: 14px;
-          ">Price Targets</h4>
+      <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 20px;">
+        <div class="prediction-section fade-in-up" style="animation-delay: 0s;">
           <div style="
-            display: grid;
-            grid-template-columns: repeat(3, 1fr);
-            gap: 12px;
-            margin-bottom: 24px;
+            display: inline-flex;
+            align-items: center;
+            gap: 10px;
+            padding: 8px 20px;
+            background: ${dirBg};
+            border: 1px solid ${dirColor}33;
+            border-radius: 30px;
           ">
-            ${targets.map((t, i) => `
-              <div class="prediction-card" style="
-                background: rgba(255,255,255,0.03);
-                border: 1px solid rgba(255,255,255,0.06);
-                border-radius: 12px;
-                padding: 16px;
-                text-align: center;
-                transition: border-color 0.3s ease, transform 0.3s ease;
-                animation: fadeInUp 0.5s ease ${0.4 + i * 0.1}s both;
-              " onmouseenter="this.style.borderColor='${dirColor}44'; this.style.transform='translateY(-3px)';"
-                 onmouseleave="this.style.borderColor='rgba(255,255,255,0.06)'; this.style.transform='translateY(0)';">
-                <div style="font-size: 20px; margin-bottom: 6px;">${t.icon}</div>
-                <div style="
-                  color: rgba(255,255,255,0.45);
-                  font-size: 11px;
-                  text-transform: uppercase;
-                  letter-spacing: 1px;
-                  margin-bottom: 6px;
-                ">${t.label}</div>
-                <div style="
-                  color: #fff;
-                  font-weight: 700;
-                  font-size: 18px;
-                  font-family: 'SF Mono', 'Fira Code', monospace;
-                ">${formatCurrency(t.value)}</div>
-              </div>
-            `).join('')}
+            <span class="direction-arrow" style="
+              color: ${dirColor};
+              font-size: 16px;
+              animation: ${dirBounce} 1.5s ease-in-out infinite;
+            ">${dirArrow}</span>
+            <span style="
+              color: ${dirColor};
+              font-weight: 800;
+              font-size: 14px;
+              letter-spacing: 2px;
+            ">${dir}</span>
           </div>
         </div>
-      `;
-    }
+        <span style="font-size: 11px; color: rgba(255,255,255,0.3); font-family: monospace;">XGBOOST ENGINE</span>
+      </div>
+    `;
 
-    // 5. Key factors
-    if (prediction.factors && prediction.factors.length > 0) {
+    // 2. Probabilities
+    const indicators = [
+      { label: 'Outperform Market (1-Day)', val: prob1d },
+      { label: 'Outperform Market (5-Day)', val: prob5d },
+      { label: 'Abnormal Return > 2% (1-Day)', val: prob2pct }
+    ];
+
+    html += `
+      <div style="display: flex; flex-direction: column; gap: 14px; margin-bottom: 24px;">
+        ${indicators.map((ind, i) => {
+          const pct = Math.round(ind.val * 100);
+          const color = ind.val > 0.6 ? '#00FF88' : ind.val > 0.4 ? '#FFD700' : '#FF3366';
+          return `
+            <div class="prediction-section fade-in-up" style="animation-delay: ${0.1 + i * 0.05}s;">
+              <div style="display: flex; justify-content: space-between; font-size: 13px; margin-bottom: 6px;">
+                <span style="color: rgba(255,255,255,0.6);">${ind.label}</span>
+                <span style="color: ${color}; font-weight: 700; font-family: monospace;">${pct}%</span>
+              </div>
+              <div style="width:100%; height:4px; background:rgba(255,255,255,0.06); border-radius:2px; overflow:hidden;">
+                <div style="width:${pct}%; height:100%; background:${color}; border-radius:2px;"></div>
+              </div>
+            </div>
+          `;
+        }).join('')}
+      </div>
+    `;
+
+    // 3. Expected Returns (Regressors)
+    const returns = [
+      { label: '1-Day Forecast', raw: xgboostPred.return_1d_after || 0, ab: xgboostPred.abnormal_return_1d || 0 },
+      { label: '5-Day Forecast', raw: xgboostPred.return_5d_after || 0, ab: xgboostPred.abnormal_return_5d || 0 },
+      { label: '20-Day Forecast', raw: xgboostPred.return_20d_after || 0, ab: xgboostPred.abnormal_return_20d || 0 }
+    ];
+
+    html += `
+      <h4 style="color: rgba(255,255,255,0.5); font-size: 11px; text-transform: uppercase; letter-spacing: 1.5px; margin-bottom: 12px;">XGBoost Expected Returns</h4>
+      <div style="display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin-bottom: 30px;">
+        ${returns.map((ret, i) => {
+          const rawSign = ret.raw >= 0 ? '+' : '';
+          const rawColor = ret.raw >= 0 ? '#00FF88' : '#FF3366';
+          const abSign = ret.ab >= 0 ? '+' : '';
+          const abColor = ret.ab >= 0 ? '#00FF88' : '#FF3366';
+          return `
+            <div style="background:rgba(255,255,255,0.02); border:1px solid rgba(255,255,255,0.05); border-radius:10px; padding:12px; text-align:center;">
+              <div style="color:rgba(255,255,255,0.45); font-size:11px; margin-bottom:6px;">${ret.label}</div>
+              <div style="color:${rawColor}; font-weight:700; font-size:14px; font-family:monospace; margin-bottom:3px;">${rawSign}${(ret.raw * 100).toFixed(2)}%</div>
+              <div style="color:rgba(255,255,255,0.3); font-size:10px; font-family:monospace;">Abn: <span style="color:${abColor}">${abSign}${(ret.ab * 100).toFixed(2)}%</span></div>
+            </div>
+          `;
+        }).join('')}
+      </div>
+    `;
+
+    // 4. Chronos Forecast
+    if (chronosPred) {
       html += `
-        <div class="prediction-section fade-in-up" style="animation-delay: 0.5s;">
-          <h4 style="
-            color: rgba(255,255,255,0.5);
-            font-size: 12px;
-            text-transform: uppercase;
-            letter-spacing: 1.5px;
-            margin-bottom: 14px;
-          ">Key Factors</h4>
-          <div style="display: flex; flex-direction: column; gap: 10px;">
-            ${prediction.factors.map((f, i) => {
-              const isPositive = (f.impact || '').toLowerCase() === 'positive';
-              const impactColor = isPositive ? '#00FF88' : '#FF3366';
-              const impactDot = isPositive ? '●' : '●';
-              return `
-                <div class="factor-item" style="
-                  display: flex;
-                  gap: 12px;
-                  align-items: flex-start;
-                  padding: 12px 16px;
-                  background: rgba(255,255,255,0.02);
-                  border-radius: 10px;
-                  border: 1px solid rgba(255,255,255,0.04);
-                  transition: background 0.3s ease;
-                  animation: fadeInUp 0.4s ease ${0.6 + i * 0.08}s both;
-                " onmouseenter="this.style.background='rgba(255,255,255,0.04)';"
-                   onmouseleave="this.style.background='rgba(255,255,255,0.02)';">
-                  <span style="
-                    color: ${impactColor};
-                    font-size: 8px;
-                    margin-top: 5px;
-                    flex-shrink: 0;
-                  ">${impactDot}</span>
-                  <div>
-                    <div style="
-                      color: rgba(255,255,255,0.85);
-                      font-weight: 600;
-                      font-size: 13px;
-                      margin-bottom: 3px;
-                    ">${f.factor}</div>
-                    <div style="
-                      color: rgba(255,255,255,0.4);
-                      font-size: 12px;
-                      line-height: 1.5;
-                    ">${f.description || ''}</div>
-                  </div>
-                </div>
-              `;
-            }).join('')}
+        <div style="border-top: 1px solid rgba(255,255,255,0.06); padding-top: 20px; margin-top: 20px;">
+          <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 14px;">
+            <h4 style="color: rgba(255,255,255,0.5); font-size: 11px; text-transform: uppercase; letter-spacing: 1.5px; margin: 0;">🔮 Chronos-2 Candlestick Forecast</h4>
+            <span style="font-size: 11px; color: rgba(255,255,255,0.3); font-family: monospace;">FOUNDATION MODEL</span>
+          </div>
+
+          <!-- Tabs -->
+          <div style="display: flex; gap: 6px; margin-bottom: 16px;">
+            <button class="chronos-tab active" data-horizon="10min" style="flex:1; background:rgba(255,255,255,0.03); border:1px solid rgba(255,255,255,0.08); border-radius:6px; color:#fff; padding:6px; font-size:11px; cursor:pointer;">10m Horizon</button>
+            <button class="chronos-tab" data-horizon="1day" style="flex:1; background:rgba(255,255,255,0.01); border:1px solid rgba(255,255,255,0.04); border-radius:6px; color:rgba(255,255,255,0.5); padding:6px; font-size:11px; cursor:pointer;">24h Horizon</button>
+            <button class="chronos-tab" data-horizon="1week" style="flex:1; background:rgba(255,255,255,0.01); border:1px solid rgba(255,255,255,0.04); border-radius:6px; color:rgba(255,255,255,0.5); padding:6px; font-size:11px; cursor:pointer;">5d Horizon</button>
+          </div>
+
+          <!-- Forecast Pane -->
+          <div id="chronos-forecast-pane" style="background:rgba(0,0,0,0.2); border:1px solid rgba(255,255,255,0.04); border-radius:10px; padding:16px;">
+            ${this._getChronosPaneHtml(chronosPred, '10min')}
           </div>
         </div>
       `;
     }
 
     container.innerHTML = html;
+    this._drawChronosForecastChart(chronosPred, '10min');
 
-    // ── Animate confidence meter fill after DOM insert ──
+    // Attach click listeners to tabs
+    if (chronosPred) {
+      const tabs = container.querySelectorAll('.chronos-tab');
+      tabs.forEach(tab => {
+        tab.addEventListener('click', () => {
+          tabs.forEach(t => {
+            t.classList.remove('active');
+            t.style.background = 'rgba(255,255,255,0.01)';
+            t.style.borderColor = 'rgba(255,255,255,0.04)';
+            t.style.color = 'rgba(255,255,255,0.5)';
+          });
+          tab.classList.add('active');
+          tab.style.background = 'rgba(255,255,255,0.03)';
+          tab.style.borderColor = 'rgba(255,255,255,0.08)';
+          tab.style.color = '#fff';
+
+          const horizon = tab.getAttribute('data-horizon');
+          const pane = document.getElementById('chronos-forecast-pane');
+          if (pane) {
+            pane.innerHTML = this._getChronosPaneHtml(chronosPred, horizon);
+            this._drawChronosForecastChart(chronosPred, horizon);
+          }
+        });
+      });
+    }
+  },
+
+  _getChronosPaneHtml(chronosPred, horizon) {
+    const data = chronosPred[horizon];
+    if (!data || data.length === 0) {
+      return '<div style="color:rgba(255,255,255,0.4); text-align:center; font-size:12px;">No forecast data available.</div>';
+    }
+
+    const first = data[0];
+    const last = data[data.length - 1];
+
+    const firstClose = first.close_q50 || first.Close_q50 || 0;
+    const lastClose = last.close_q50 || last.Close_q50 || 0;
+    const q10 = last.close_q10 || last.Close_q10 || 0;
+    const q90 = last.close_q90 || last.Close_q90 || 0;
+
+    const move = firstClose ? (lastClose - firstClose) / firstClose : 0;
+    const moveSign = move >= 0 ? '+' : '';
+    const moveColor = move >= 0 ? '#00FF88' : '#FF3366';
+
+    const horizonDesc = {
+      '10min': 'Next 10 Minutes (1m intervals)',
+      '1day': 'Next 24 Hours (1h intervals)',
+      '1week': 'Next 5 Trading Days (1d intervals)'
+    }[horizon];
+
+    return `
+      <!-- Probabilistic Forecast Visualizer -->
+      <div style="width:100%; height:140px; margin-bottom:14px; background:rgba(255,255,255,0.015); border:1px solid rgba(255,255,255,0.05); border-radius:8px; overflow:hidden; position:relative;">
+        <canvas id="chronos-forecast-chart" style="width:100%; height:140px;"></canvas>
+      </div>
+
+      <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:12px; font-size:12px;">
+        <span style="color:rgba(255,255,255,0.55); font-weight:600;">${horizonDesc}</span>
+        <span style="color:${moveColor}; font-weight:700; font-family:monospace;">${moveSign}${(move*100).toFixed(2)}% Projection</span>
+      </div>
+      <div style="display:flex; justify-content:space-between; align-items:center; background:rgba(255,255,255,0.01); border-radius:6px; padding:10px 14px; font-size:13px; margin-bottom:12px;">
+        <div>
+          <div style="color:rgba(255,255,255,0.4); font-size:10px; text-transform:uppercase; margin-bottom:3px;">Median Target</div>
+          <div style="font-weight:700; font-family:monospace; color:#fff;">${formatCurrency(lastClose)}</div>
+        </div>
+        <div style="text-align:right;">
+          <div style="color:rgba(255,255,255,0.4); font-size:10px; text-transform:uppercase; margin-bottom:3px;">80% Confidence Range</div>
+          <div style="font-family:monospace; color:rgba(255,255,255,0.65);">${formatCurrency(q10)} — ${formatCurrency(q90)}</div>
+        </div>
+      </div>
+      <div style="max-height:100px; overflow-y:auto; font-size:11px; font-family:monospace; color:rgba(255,255,255,0.4); padding-right:4px;">
+        <table style="width:100%; border-collapse:collapse;">
+          <thead>
+            <tr style="border-bottom:1px solid rgba(255,255,255,0.06); text-align:left; color:rgba(255,255,255,0.3);">
+              <th style="padding:4px 0;">Step</th>
+              <th style="padding:4px 0; text-align:right;">Low (q10)</th>
+              <th style="padding:4px 0; text-align:right;">Median (q50)</th>
+              <th style="padding:4px 0; text-align:right;">High (q90)</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${data.map((step, idx) => {
+              const sClose = step.close_q50 || step.Close_q50 || 0;
+              const sQ10 = step.close_q10 || step.Close_q10 || 0;
+              const sQ90 = step.close_q90 || step.Close_q90 || 0;
+              return `
+                <tr style="border-bottom:1px solid rgba(255,255,255,0.02);">
+                  <td style="padding:4px 0; color:rgba(255,255,255,0.5);">T+${idx+1}</td>
+                  <td style="padding:4px 0; text-align:right;">${formatCurrency(sQ10)}</td>
+                  <td style="padding:4px 0; text-align:right; font-weight:700; color:rgba(255,255,255,0.85);">${formatCurrency(sClose)}</td>
+                  <td style="padding:4px 0; text-align:right;">${formatCurrency(sQ90)}</td>
+                </tr>
+              `;
+            }).join('')}
+          </tbody>
+        </table>
+      </div>
+    `;
+  },
+
+  _drawChronosForecastChart(chronosPred, horizon) {
+    if (!chronosPred || !this.currentStockData || !this.currentStockData.history) return;
+    const forecastData = chronosPred[horizon];
+    if (!forecastData || forecastData.length === 0) return;
+
     requestAnimationFrame(() => {
-      setTimeout(() => {
-        const fill = document.getElementById('confidence-fill');
-        if (fill) fill.style.width = confidence + '%';
-      }, 200);
+      Charts.drawForecastChart('chronos-forecast-chart', this.currentStockData.history, forecastData);
     });
   },
 
 
   /* ═══════════════════════════════════════════════════════════════
-   *  RENDER: NEWS
+   *  RENDER: DEEP NLP & FEATURE MATRIX
+   * ═══════════════════════════════════════════════════════════════ */
+
+  /**
+   * Render the advanced Deep NLP and RAG/Market indicators.
+   * @param {Object} features - Feature object returned by /features endpoint
+   */
+  renderFeatures(features) {
+    const container = document.getElementById('nlp-features-container');
+    if (!container) return;
+
+    if (!features) {
+      container.innerHTML = '<div style="color: rgba(255,255,255,0.4); text-align: center; grid-column: span 4; padding: 20px 0;">No feature analysis loaded.</div>';
+      return;
+    }
+
+    // ── 1. FinBERT Sentiment Card ──
+    const pos = Math.round(features.positive_prob * 100) || 0;
+    const neg = Math.round(features.negative_prob * 100) || 0;
+    const neu = Math.round(features.neutral_prob * 100) || 0;
+    const score = features.sentiment_score || 0;
+    const sentHtml = `
+      <div style="background: rgba(255,255,255,0.02); border: 1px solid rgba(255,255,255,0.05); border-radius: 12px; padding: 20px;">
+        <h4 style="margin:0 0 12px; font-size:13px; text-transform:uppercase; color:rgba(255,255,255,0.5); letter-spacing:1px;">FinBERT Sentiment</h4>
+        <div style="display:flex; height:18px; border-radius:9px; overflow:hidden; font-size:10px; font-weight:700; color:black; text-align:center; line-height:18px; margin-bottom:14px;">
+          ${pos > 0 ? `<div style="width:${pos}%; background:#00FF88;">${pos}%</div>` : ''}
+          ${neu > 0 ? `<div style="width:${neu}%; background:#FFD700;">${neu}%</div>` : ''}
+          ${neg > 0 ? `<div style="width:${neg}%; background:#FF3366;">${neg}%</div>` : ''}
+        </div>
+        <div style="display:grid; grid-template-columns:repeat(2,1fr); gap:10px; font-size:12px;">
+          <div>
+            <div style="color:rgba(255,255,255,0.3); font-size:10px;">SENTIMENT SCORE</div>
+            <div style="font-weight:700; font-family:monospace; color:#00D4FF;">${score.toFixed(4)}</div>
+          </div>
+          <div>
+            <div style="color:rgba(255,255,255,0.3); font-size:10px;">7D CONTEXT AVG</div>
+            <div style="font-weight:700; font-family:monospace; color:#fff;">${features.sentiment_avg_7d ? features.sentiment_avg_7d.toFixed(4) : 'N/A'}</div>
+          </div>
+        </div>
+      </div>
+    `;
+
+    // ── 2. LLM Event Detections Card ──
+    const eventKeys = [
+      "earnings_beat", "earnings_miss", "guidance_raise", "guidance_cut",
+      "acquisition", "merger", "buyback", "product_launch", "partnership",
+      "lawsuit", "investigation", "management_change", "dividend_increase", "dividend_cut"
+    ];
+    const detectedEvents = eventKeys.filter(k => features[k] === 1).map(k => k.replace('_', ' ').toUpperCase());
+    const eventBadges = detectedEvents.length > 0
+      ? detectedEvents.map(ev => `<span style="background:rgba(0,212,255,0.08); border:1px solid rgba(0,212,255,0.25); color:#00D4FF; border-radius:4px; padding:3px 8px; font-size:10px; font-weight:600; text-transform:uppercase; letter-spacing:0.5px;">${ev}</span>`).join(' ')
+      : '<span style="color:rgba(255,255,255,0.35); font-size:12px;">No corporate events detected.</span>';
+
+    const eventsHtml = `
+      <div style="background: rgba(255,255,255,0.02); border: 1px solid rgba(255,255,255,0.05); border-radius: 12px; padding: 20px;">
+        <h4 style="margin:0 0 12px; font-size:13px; text-transform:uppercase; color:rgba(255,255,255,0.5); letter-spacing:1px;">Event Extraction</h4>
+        <div style="display:flex; flex-wrap:wrap; gap:6px; max-height:85px; overflow-y:auto; padding-right:2px;">
+          ${eventBadges}
+        </div>
+      </div>
+    `;
+
+    // ── 3. Vector RAG Context Card ──
+    const topSim = features.top_similarity != null ? features.top_similarity.toFixed(4) : 'N/A';
+    const similarCount = features.similar_events_count != null ? features.similar_events_count : 'N/A';
+    const histRet1d = features.hist_post_avg_return_1d != null ? (features.hist_post_avg_return_1d * 100).toFixed(2) + '%' : 'N/A';
+
+    const ragHtml = `
+      <div style="background: rgba(255,255,255,0.02); border: 1px solid rgba(255,255,255,0.05); border-radius: 12px; padding: 20px;">
+        <h4 style="margin:0 0 12px; font-size:13px; text-transform:uppercase; color:rgba(255,255,255,0.5); letter-spacing:1px;">RAG Historical Matches</h4>
+        <div style="display:grid; grid-template-columns:repeat(2,1fr); gap:12px 10px; font-size:12px;">
+          <div>
+            <div style="color:rgba(255,255,255,0.3); font-size:10px;">TOP SIMILARITY</div>
+            <div style="font-weight:700; font-family:monospace; color:#fff;">${topSim}</div>
+          </div>
+          <div>
+            <div style="color:rgba(255,255,255,0.3); font-size:10px;">MATCHED ARTICLES</div>
+            <div style="font-weight:700; font-family:monospace; color:#fff;">${similarCount}</div>
+          </div>
+          <div style="grid-column: span 2;">
+            <div style="color:rgba(255,255,255,0.3); font-size:10px;">HISTORICAL POST-EVENT 1D RET</div>
+            <div style="font-weight:700; font-family:monospace; color:#00FF88;">${histRet1d}</div>
+          </div>
+        </div>
+      </div>
+    `;
+
+    // ── 4. Technical / Market Indicators Card ──
+    const rsi = features.RSI != null ? features.RSI.toFixed(2) : '—';
+    const macd = features.MACD != null ? features.MACD.toFixed(4) : '—';
+    const relativeVol = features.relative_volume != null ? features.relative_volume.toFixed(2) + 'x' : '—';
+    const vix = features.VIX_level != null ? features.VIX_level.toFixed(2) : '—';
+
+    const techHtml = `
+      <div style="background: rgba(255,255,255,0.02); border: 1px solid rgba(255,255,255,0.05); border-radius: 12px; padding: 20px;">
+        <h4 style="margin:0 0 12px; font-size:13px; text-transform:uppercase; color:rgba(255,255,255,0.5); letter-spacing:1px;">Technical Indicators</h4>
+        <div style="display:grid; grid-template-columns:repeat(2,1fr); gap:12px 10px; font-size:12px;">
+          <div>
+            <div style="color:rgba(255,255,255,0.3); font-size:10px;">RSI (14)</div>
+            <div style="font-weight:700; font-family:monospace; color:#fff;">${rsi}</div>
+          </div>
+          <div>
+            <div style="color:rgba(255,255,255,0.3); font-size:10px;">MACD LINE</div>
+            <div style="font-weight:700; font-family:monospace; color:#fff;">${macd}</div>
+          </div>
+          <div>
+            <div style="color:rgba(255,255,255,0.3); font-size:10px;">RELATIVE VOL</div>
+            <div style="font-weight:700; font-family:monospace; color:#fff;">${relativeVol}</div>
+          </div>
+          <div>
+            <div style="color:rgba(255,255,255,0.3); font-size:10px;">VIX LEVEL</div>
+            <div style="font-weight:700; font-family:monospace; color:#fff;">${vix}</div>
+          </div>
+        </div>
+      </div>
+    `;
+
+    container.innerHTML = sentHtml + eventsHtml + ragHtml + techHtml;
+  },
+
+
+  /* ═══════════════════════════════════════════════════════════════
+   *  RENDER: NEWS FEED
    * ═══════════════════════════════════════════════════════════════ */
 
   /**
    * Render news cards with staggered slide-in animation.
-   * @param {Array} news - Array of {title, source, time, sentiment}
+   * @param {Array} news - Array of news articles
    */
   renderNews(news) {
     const container = document.getElementById('news-list');
@@ -647,26 +805,35 @@ const Dashboard = {
       return;
     }
 
-    container.innerHTML = news.map((item, i) => {
-      const sentiment = (item.sentiment || 'neutral').toLowerCase();
-      let sentimentColor, sentimentBg, sentimentLabel;
+    const articles = news.slice(0, 6);
 
-      if (sentiment === 'positive') {
-        sentimentColor = '#00FF88';
-        sentimentBg = 'rgba(0, 255, 136, 0.1)';
-        sentimentLabel = 'Positive';
-      } else if (sentiment === 'negative') {
-        sentimentColor = '#FF3366';
-        sentimentBg = 'rgba(255, 51, 102, 0.1)';
-        sentimentLabel = 'Negative';
-      } else {
-        sentimentColor = '#FFD700';
-        sentimentBg = 'rgba(255, 215, 0, 0.1)';
-        sentimentLabel = 'Neutral';
+    container.innerHTML = articles.map((item, i) => {
+      const headline = item.headline || item.title || 'No Title';
+      const source = item.source || 'Unknown';
+      const timeStr = item.datetime ? new Date(item.datetime * 1000).toISOString() : item.time;
+      const url = item.url || '#';
+
+      // Simple heuristic for sentiment representation
+      let sentiment = 'neutral';
+      const text = headline.toLowerCase();
+      if (text.includes('up') || text.includes('rise') || text.includes('beat') || text.includes('gain') || text.includes('surge') || text.includes('growth') || text.includes('buy') || text.includes('upgrade') || text.includes('launch') || text.includes('success')) {
+        sentiment = 'positive';
+      } else if (text.includes('down') || text.includes('fall') || text.includes('miss') || text.includes('decline') || text.includes('loss') || text.includes('drop') || text.includes('scrutiny') || text.includes('fine') || text.includes('lawsuit') || text.includes('investigation') || text.includes('cut')) {
+        sentiment = 'negative';
       }
 
+      // If first article, override with FinBERT if available
+      if (i === 0 && this.currentFeatures) {
+        const score = this.currentFeatures.positive_prob - this.currentFeatures.negative_prob;
+        sentiment = score > 0.15 ? 'positive' : score < -0.15 ? 'negative' : 'neutral';
+      }
+
+      const sentimentColor = sentiment === 'positive' ? '#00FF88' : sentiment === 'negative' ? '#FF3366' : '#FFD700';
+      const sentimentBg = sentiment === 'positive' ? 'rgba(0, 255, 136, 0.1)' : sentiment === 'negative' ? 'rgba(255, 51, 102, 0.1)' : 'rgba(255, 215, 0, 0.1)';
+      const sentimentLabel = sentiment.charAt(0).toUpperCase() + sentiment.slice(1);
+
       return `
-        <div class="news-card" style="
+        <div class="news-card" onclick="window.open('${url}', '_blank')" style="
           background: rgba(255, 255, 255, 0.02);
           border: 1px solid rgba(255, 255, 255, 0.05);
           border-radius: 12px;
@@ -691,7 +858,7 @@ const Dashboard = {
               font-weight: 600;
               text-transform: uppercase;
               letter-spacing: 0.8px;
-            ">${item.source || 'Unknown'}</span>
+            ">${source}</span>
             <span class="news-sentiment ${sentiment}" style="
               color: ${sentimentColor};
               background: ${sentimentBg};
@@ -708,11 +875,11 @@ const Dashboard = {
             font-weight: 500;
             line-height: 1.5;
             margin-bottom: 8px;
-          ">${item.title}</div>
+          ">${headline}</div>
           <div class="news-time" style="
             color: rgba(255, 255, 255, 0.3);
             font-size: 11px;
-          ">${item.time ? timeAgo(item.time) : ''}</div>
+          ">${timeAgo(timeStr)}</div>
         </div>
       `;
     }).join('');
@@ -727,22 +894,42 @@ const Dashboard = {
    * Change chart time range and re-render.
    * @param {string} range - '1W'|'1M'|'3M'|'1Y'|'5Y'
    */
-  changeChartRange(range) {
+  async changeChartRange(range) {
     if (!this.currentTicker) return;
 
-    // Update active button
     document.querySelectorAll('.chart-btn[data-range]').forEach(btn => {
       btn.classList.toggle('active', btn.getAttribute('data-range') === range);
     });
 
-    // Get current data source
-    const data = (typeof DEMO_MODE !== 'undefined' && DEMO_MODE)
-      ? (typeof MOCK_DATA !== 'undefined' ? MOCK_DATA[this.currentTicker] : null)
-      : this.currentStockData;
-
-    if (data) {
-      this.renderChart(data, range);
+    if (typeof DEMO_MODE !== 'undefined' && DEMO_MODE) {
+      const data = typeof MOCK_DATA !== 'undefined' ? MOCK_DATA[this.currentTicker] : null;
+      if (data) this.renderChart(data, range);
+      return;
     }
+
+    let horizon = '1day';
+    if (range === '1W') horizon = '10min';
+    else if (range === '1Y' || range === '5Y') horizon = '1week';
+
+    let data = this.candlestickCache[horizon];
+    if (!data) {
+      this.showLoading(true);
+      try {
+        data = await apiFetch(`/candlesticks/${this.currentTicker}/${horizon}`);
+        this.candlestickCache[horizon] = data;
+      } catch (err) {
+        showToast(`Failed to load stock history for range ${range}.`, 'error');
+        this.showLoading(false);
+        return;
+      }
+      this.showLoading(false);
+    }
+
+    const tempStockData = {
+      ...this.currentStockData,
+      history: data
+    };
+    this.renderChart(tempStockData, range);
   },
 
 
@@ -762,8 +949,9 @@ const Dashboard = {
 
     this.currentTicker = null;
     this.currentStockData = null;
+    this.currentFeatures = null;
+    this.candlestickCache = {};
 
-    // Restart hero animation
     this.startHeroAnimation();
   },
 
@@ -777,7 +965,6 @@ const Dashboard = {
     if (welcomeEl) welcomeEl.style.display = 'none';
     if (stockEl) {
       stockEl.style.display = '';
-      // Fade-in effect
       stockEl.style.opacity = '0';
       stockEl.style.transform = 'translateY(10px)';
       requestAnimationFrame(() => {
@@ -787,7 +974,6 @@ const Dashboard = {
       });
     }
 
-    // Stop hero animation to save resources
     Charts.destroyHero();
   },
 
@@ -858,6 +1044,44 @@ const Dashboard = {
    */
   _delay(ms) {
     return new Promise(resolve => setTimeout(resolve, ms));
+  },
+
+  _getCompanyName(ticker) {
+    const names = {
+      AAPL: 'Apple Inc.',
+      GOOGL: 'Alphabet Inc.',
+      MSFT: 'Microsoft Corp.',
+      TSLA: 'Tesla Inc.',
+      AMZN: 'Amazon.com Inc.',
+      NVDA: 'NVIDIA Corp.',
+      META: 'Meta Platforms Inc.',
+      AMD: 'Advanced Micro Devices Inc.',
+      INTC: 'Intel Corp.',
+      QCOM: 'Qualcomm Inc.',
+      AVGO: 'Broadcom Inc.',
+      AMAT: 'Applied Materials Inc.',
+      MU: 'Micron Technology Inc.',
+      ARM: 'Arm Holdings plc',
+      CRM: 'Salesforce Inc.',
+      ORCL: 'Oracle Corp.',
+      NOW: 'ServiceNow Inc.',
+      SNOW: 'Snowflake Inc.',
+      WDAY: 'Workday Inc.',
+      ADBE: 'Adobe Inc.',
+      CRWD: 'CrowdStrike Holdings Inc.',
+      PANW: 'Palo Alto Networks Inc.',
+      FTNT: 'Fortinet Inc.',
+      ZS: 'Zscaler Inc.',
+      PLTR: 'Palantir Technologies Inc.',
+      AI: 'C3.ai Inc.',
+      SOUN: 'SoundHound AI Inc.',
+      PATH: 'UiPath Inc.',
+      CSCO: 'Cisco Systems Inc.',
+      IBM: 'IBM Corp.',
+      HPQ: 'HP Inc.',
+      DELL: 'Dell Technologies Inc.',
+    };
+    return names[ticker] || ticker;
   },
 
   /**
