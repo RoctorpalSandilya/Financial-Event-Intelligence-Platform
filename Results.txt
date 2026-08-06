@@ -107,3 +107,42 @@ KEY OBSERVATIONS
 - Throughput remains extremely low (~0.3–0.5 RPS)
 - Application does not scale beyond ~10-15 concurrent users on heavy endpoints
 ================================================================================
+
+================================================================================
+LOCUST LOAD TEST RESULTS - 100 CONCURRENT USERS
+Before Redis Caching vs After Redis Caching
+================================================================================
+
+Endpoint                        | Before Redis      | After Redis       | Improvement
+--------------------------------------------------------------------------------
+GET  /features/{ticker}         | Median: 122s      | Median: 56 ms     | ~2000x faster
+                                | 95%ile: 191s      | 95%ile: 110s      |
+--------------------------------------------------------------------------------
+GET  /predict/{ticker}          | Median: 56s       | Median: 2.0s      | 28x faster
+                                | 95%ile: 185s      | 95%ile: 49s       |
+--------------------------------------------------------------------------------
+GET  /news/{ticker}             | Median: 5.0s      | Median: 63 ms     | ~80x faster
+                                | 95%ile: 56s       | 95%ile: 12s       |
+--------------------------------------------------------------------------------
+GET  /forecast/{ticker}         | Median: 62s       | Median: 59s       | Almost same
+                                | 95%ile: 79s       | 95%ile: 218s      |
+--------------------------------------------------------------------------------
+GET  /candlesticks/{ticker}     | Median: 5.5s      | Median: 0.62s     | Better
+--------------------------------------------------------------------------------
+POST /auth/login                | Median: 9.6s      | Median: 14.5s     | Worse
+--------------------------------------------------------------------------------
+Aggregated                      | Median: 13s       | Median: 2.4s      | Much better
+                                | 95%ile: 141s      | 95%ile: 180s      |
+--------------------------------------------------------------------------------
+Overall RPS                     | 0.5               | 4.6               | 9x higher
+Failures                        | 6                 | 0                 | Perfect
+================================================================================
+
+KEY OBSERVATIONS
+--------------------------------------------------------------------------------
++ /features and /predict improved dramatically (cache hits working)
++ Throughput increased from 0.5 → 4.6 RPS
++ Zero failures after caching
+- /auth/login became slower under high load
+- /forecast is still slow (caching not very effective yet)
+================================================================================
