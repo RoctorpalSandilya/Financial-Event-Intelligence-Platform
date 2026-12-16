@@ -94,7 +94,10 @@ ALL_RAG_COLS = RAG_META_COLS + RAG_FINBERT_COLS + RAG_EVENT_COLS + RAG_PRE_COLS 
 ALL_FEATURES = FINBERT_COLS + EVENT_COLS + MARKET_COLS + ALL_RAG_COLS
 
 CLASSIFICATION_TARGETS = [
-    "outperform_market_1d", "outperform_market_5d", "abnormal_return_gt_2pct"
+    # outperform_market_20d is listed first — it's the primary target for a
+    # weeks-to-months holding horizon; 1d/5d are kept as secondary/diagnostic.
+    "outperform_market_20d", "outperform_market_1d", "outperform_market_5d",
+    "abnormal_return_gt_2pct"
 ]
 
 REGRESSION_TARGETS = [
@@ -170,7 +173,7 @@ def load_training_data() -> pd.DataFrame:
         -- Targets
         m2.return_1d, m2.return_5d, m2.return_20d,
         m2.abnormal_return_1d, m2.abnormal_return_5d, m2.abnormal_return_20d,
-        m2.outperform_market_1d, m2.outperform_market_5d,
+        m2.outperform_market_1d, m2.outperform_market_5d, m2.outperform_market_20d,
         m2.abnormal_return_gt_2pct_1d AS abnormal_return_gt_2pct
 
     FROM news n
