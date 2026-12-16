@@ -9,8 +9,17 @@ import time
 
 @measure_latency
 @cache(ttl_seconds=300)
-def get_RAG_results(query_text: str, top_k: int = 20) -> dict:
-    similar_news = retrieval.retrieve_similar_news(query_text, top_k=top_k)
+def get_RAG_results(query_text: str, top_k: int = 20, before_date=None, exclude_news_id=None) -> dict:
+    """
+    before_date / exclude_news_id must be passed whenever this is computing
+    features for a known historical article (e.g. during training-data
+    precompute), so "historical similar article" aggregates only draw on
+    news that predates that article — otherwise future outcomes leak into
+    a feature that's meant to represent only the past.
+    """
+    similar_news = retrieval.retrieve_similar_news(
+        query_text, top_k=top_k, before_date=before_date, exclude_news_id=exclude_news_id
+    )
 
     if not similar_news:
         return {}
@@ -160,10 +169,14 @@ def create_rag_features_table(cursor):
 
 def process_one_article(item: dict, top_k: int = 20) -> dict:
     """Process a single article — called in parallel."""
-    news_id    = item["news_id"]
-    query_text = f"{item['headline']}. {item['summary']}"
+    news_id        = item["news_id"]
+    query_text     = f"{item['headline']}. {item['summary']}"
+    published_date = item.get("published_date")
 
-    rag_features = get_RAG_results(query_text, top_k=top_k)
+    rag_features = get_RAG_results(
+        query_text, top_k=top_k,
+        before_date=published_date, exclude_news_id=news_id
+    )
     return {"news_id": news_id, "rag_features": rag_features}
 
 
@@ -253,7 +266,7 @@ if __name__ == "__main__":
 
     # Fetch only unprocessed articles that have all required features
     cursor.execute("""
-        SELECT n.id, n.headline, n.summary
+        SELECT n.id, n.headline, n.summary, n.published_date
         FROM news n
         JOIN sentiment  s  ON s.news_id  = n.id
         JOIN event      e  ON e.news_id  = n.id
@@ -276,9 +289,10 @@ if __name__ == "__main__":
 
         batch = [
             {
-                "news_id" : row[0],
-                "headline": row[1],
-                "summary" : row[2]
+                "news_id"       : row[0],
+                "headline"      : row[1],
+                "summary"       : row[2],
+                "published_date": row[3]
             }
             for row in batch_rows
         ]

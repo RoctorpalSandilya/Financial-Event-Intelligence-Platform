@@ -86,6 +86,98 @@ def get_post_market_return(ticker, news_date):
 
     return features
 
+def _as_of(df, target_date):
+    """Return columns of a yfinance statement DataFrame reported on/before target_date."""
+    if df is None or df.empty:
+        return []
+    idx = df.columns
+    target = pd.Timestamp(target_date)
+    cols = []
+    for c in idx:
+        c_naive = c.tz_localize(None) if getattr(c, "tzinfo", None) is not None else c
+        if c_naive <= target:
+            cols.append(c)
+    return sorted(cols, key=lambda c: (c.tz_localize(None) if getattr(c, "tzinfo", None) is not None else c))
+
+def get_point_in_time_fundamentals(stock, target_date, close_price):
+    """
+    Approximate fundamentals as they stood on target_date, instead of
+    stock.info (which always reflects TODAY regardless of the date being
+    featurized). Historical statement coverage from yfinance is limited
+    (typically the last several quarters), so for older rows some or all
+    of these legitimately come back as None — that's intentional: a
+    missing value that gets median-imputed is far safer for training than
+    silently substituting today's current fundamentals for a past event.
+    """
+    fundamentals = {
+        "market_cap": None, "PE_ratio": None, "debt_to_equity": None,
+        "current_ratio": None, "revenue_growth": None,
+    }
+
+    # Market cap: historical shares outstanding * historical close price.
+    try:
+        shares_df = stock.get_shares_full(
+            start=(target_date - timedelta(days=400)).strftime("%Y-%m-%d"),
+            end=(target_date + timedelta(days=1)).strftime("%Y-%m-%d"),
+        )
+        if shares_df is not None and len(shares_df) and close_price is not None:
+            idx = shares_df.index
+            target = pd.Timestamp(target_date)
+            idx_naive = idx.tz_localize(None) if getattr(idx, "tz", None) is not None else idx
+            mask = idx_naive <= target
+            if mask.any():
+                shares_asof = shares_df[mask].iloc[-1]
+                fundamentals["market_cap"] = safe(close_price * shares_asof)
+    except Exception as e:
+        print(f"  get_shares_full lookup failed for {target_date}: {e}")
+
+    # Debt-to-equity / current ratio: most recent quarterly balance sheet as of target_date.
+    try:
+        bs = stock.quarterly_balance_sheet
+        cols = _as_of(bs, target_date)
+        if cols:
+            col = cols[-1]
+            total_debt = bs.loc["Total Debt", col] if "Total Debt" in bs.index else None
+            equity     = bs.loc["Stockholders Equity", col] if "Stockholders Equity" in bs.index else None
+            cur_assets = bs.loc["Current Assets", col] if "Current Assets" in bs.index else None
+            cur_liab   = bs.loc["Current Liabilities", col] if "Current Liabilities" in bs.index else None
+
+            if pd.notna(total_debt) and pd.notna(equity) and equity != 0:
+                fundamentals["debt_to_equity"] = safe(total_debt / equity)
+            if pd.notna(cur_assets) and pd.notna(cur_liab) and cur_liab != 0:
+                fundamentals["current_ratio"] = safe(cur_assets / cur_liab)
+    except Exception as e:
+        print(f"  quarterly_balance_sheet lookup failed for {target_date}: {e}")
+
+    # Revenue growth: YoY vs. the same quarter one year prior.
+    try:
+        fin = stock.quarterly_financials
+        cols = _as_of(fin, target_date)
+        if fin is not None and "Total Revenue" in fin.index and len(cols) >= 5:
+            rev_now   = fin.loc["Total Revenue", cols[-1]]
+            rev_prior = fin.loc["Total Revenue", cols[-5]]
+            if pd.notna(rev_now) and pd.notna(rev_prior) and rev_prior != 0:
+                fundamentals["revenue_growth"] = safe((rev_now - rev_prior) / abs(rev_prior))
+    except Exception as e:
+        print(f"  quarterly_financials lookup failed for {target_date}: {e}")
+
+    # PE ratio: price / trailing-4-quarter reported EPS as of target_date.
+    try:
+        eps_hist = stock.get_earnings_dates(limit=40)
+        if eps_hist is not None and not eps_hist.empty and "Reported EPS" in eps_hist.columns:
+            idx = eps_hist.index
+            target = pd.Timestamp(target_date)
+            idx_naive = idx.tz_localize(None) if getattr(idx, "tz", None) is not None else idx
+            past_eps = eps_hist[(idx_naive <= target) & eps_hist["Reported EPS"].notna()]
+            if len(past_eps) >= 4 and close_price is not None:
+                ttm_eps = past_eps["Reported EPS"].iloc[:4].sum()
+                if ttm_eps:
+                    fundamentals["PE_ratio"] = safe(close_price / ttm_eps)
+    except Exception as e:
+        print(f"  get_earnings_dates lookup failed for {target_date}: {e}")
+
+    return fundamentals
+
 @measure_latency
 @cache(ttl_seconds=300)
 def get_all_features(ticker: str, date: str) -> dict:
@@ -165,13 +257,14 @@ def get_all_features(ticker: str, date: str) -> dict:
     vix_df = yf.Ticker("^VIX").history(start=start, end=end)
     features["VIX_level"] = safe(vix_df["Close"].iloc[-1] if not vix_df.empty else None)
 
-    info = stock.info   
-
-    features["market_cap"]      = safe(info.get("marketCap"))
-    features["PE_ratio"]        = safe(info.get("trailingPE"))
-    features["debt_to_equity"]  = safe(info.get("debtToEquity"))
-    features["current_ratio"]   = safe(info.get("currentRatio"))
-    features["revenue_growth"]  = safe(info.get("revenueGrowth"))
+    pit_fundamentals = get_point_in_time_fundamentals(
+        stock, target_date, close_price=close.iloc[-1]
+    )
+    features["market_cap"]      = pit_fundamentals["market_cap"]
+    features["PE_ratio"]        = pit_fundamentals["PE_ratio"]
+    features["debt_to_equity"]  = pit_fundamentals["debt_to_equity"]
+    features["current_ratio"]   = pit_fundamentals["current_ratio"]
+    features["revenue_growth"]  = pit_fundamentals["revenue_growth"]
 
     return features
 

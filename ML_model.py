@@ -223,13 +223,22 @@ def build_feature_matrix(df: pd.DataFrame):
     bool_cols = X.select_dtypes(include="bool").columns
     X[bool_cols] = X[bool_cols].astype(int)
 
-    X = X.fillna(X.median(numeric_only=True))
-
+    # NaNs are intentionally left in place here — fill them from train-only
+    # statistics in apply_train_median_imputation(), after the chronological
+    # split, so validation data can't leak into training-set imputation.
     X = X.astype(np.float32)
 
     print(f"Feature matrix: {X.shape[0]} rows × {X.shape[1]} features")
     print(f"Dtypes: {X.dtypes.value_counts().to_dict()}")   # confirm all float32
     return X, available
+
+
+def apply_train_median_imputation(X_train: pd.DataFrame, X_val: pd.DataFrame):
+    """Impute missing values using medians computed on X_train only."""
+    medians = X_train.median(numeric_only=True)
+    X_train = X_train.fillna(medians)
+    X_val   = X_val.fillna(medians)
+    return X_train, X_val
 
 def train_classifier(X_train, y_train, X_val, y_val, target_name):
     pos_rate  = y_train.mean()
@@ -376,6 +385,7 @@ def train_all_models():
     split_idx = int(len(df) * 0.8)
     X_train   = X.iloc[:split_idx]
     X_val     = X.iloc[split_idx:]
+    X_train, X_val = apply_train_median_imputation(X_train, X_val)
 
     models = {}
 
@@ -419,7 +429,7 @@ def precompute_rag_features():
     conn.commit()
 
     cursor.execute("""
-        SELECT n.id, n.headline, n.summary
+        SELECT n.id, n.headline, n.summary, n.published_date
         FROM news n
         LEFT JOIN rag_features rf ON rf.news_id = n.id
         WHERE rf.news_id IS NULL
@@ -428,9 +438,12 @@ def precompute_rag_features():
     print(f"Computing RAG features for {len(rows)} articles...")
 
     for i, row in enumerate(rows):
-        news_id, headline, summary = row
+        news_id, headline, summary, published_date = row
         query_text   = f"{headline}. {summary}"
-        rag_features = get_RAG_results(query_text, top_k=20)
+        rag_features = get_RAG_results(
+            query_text, top_k=20,
+            before_date=published_date, exclude_news_id=news_id
+        )
 
         if not rag_features:
             continue

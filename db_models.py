@@ -210,14 +210,37 @@ def insert_blacklist_token(cursor, token, expires_at):
                    VALUES (%s, %s)
                    """, (token, expires_at))
     
-def retrieve_similar_news(cursor, query_embedding, top_k=5):
-    cursor.execute("""
+def retrieve_similar_news(cursor, query_embedding, top_k=5, before_date=None, exclude_news_id=None):
+    """
+    Nearest-neighbor search over news embeddings.
+
+    before_date / exclude_news_id let callers restrict the search to news
+    that was actually available before the article being scored — without
+    this, "historical similar article" features computed for training rows
+    can pull in articles published AFTER that row's date, leaking future
+    outcomes into what's supposed to be a historical signal.
+    """
+    where_clauses = []
+    params = [query_embedding]
+
+    if before_date is not None:
+        where_clauses.append("n.published_date < %s")
+        params.append(before_date)
+    if exclude_news_id is not None:
+        where_clauses.append("n.id != %s")
+        params.append(exclude_news_id)
+
+    where_sql = ("WHERE " + " AND ".join(where_clauses)) if where_clauses else ""
+    params.extend([query_embedding, top_k])
+
+    cursor.execute(f"""
         SELECT n.id, 1 - (ne.embedding <=> %s::vector) AS similarity
         FROM news_embeddings ne
         JOIN news n ON ne.news_id = n.id
+        {where_sql}
         ORDER BY ne.embedding <=> %s::vector
         LIMIT %s
-    """, (query_embedding, query_embedding, top_k))
+    """, params)
 
     rows = cursor.fetchall()
     return [{"news_id": row[0], "similarity": row[1]} for row in rows]
