@@ -274,7 +274,14 @@ if __name__ == "__main__":
     db_models.create_market_table2(cursor)
     cursor.execute("SELECT COUNT(*) FROM news")
     total_rows = cursor.fetchone()[0]
-    for row in range(738, total_rows+1):
+
+    cursor.execute("SELECT DISTINCT news_id FROM market")
+    already_done = set(row[0] for row in cursor.fetchall())
+    print(f"Already processed: {len(already_done)} rows — skipping these")
+
+    for row in range(1, total_rows + 1):
+        if row in already_done:
+            continue
         cursor.execute("SELECT Company_id, Published_date FROM news WHERE id= %s", (row,))
         result = cursor.fetchone()
         if result is None:
